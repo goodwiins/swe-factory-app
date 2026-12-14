@@ -1,0 +1,127 @@
+# SWE Factory for Mac in screenshots
+
+Follow a job from the queue to its Herdr pane, then compare the readings from two Macs.
+These are native macOS screenshots from a test build with sample jobs, agents and connections.
+The examples use simulated actions. Select any image to see it at full resolution.
+
+[Jobs](#jobs) · [Herdr agents](#herdr-agents) · [Macs](#macs) · [Shared jobs](#shared-jobs) · [Connection problems](#connection-problems)
+
+## Jobs
+
+### Active jobs
+
+Choose **All Macs** to see work across machines. Each row names its Mac. Select a job to see its phase, round, lease and linked agent. **Open web dashboard** opens the local job in your browser when available.
+
+[![Six active jobs across two Macs with a Claude Code review selected](../jobs.png)](../jobs.png)
+
+### Needs you
+
+Check this list for decisions, failed checks and blocked agents. Here the importer needs a choice between two versions of a document.
+
+[![An import job waiting for a decision beside a failed check and an independent blocked agent](needs-you.png)](needs-you.png)
+
+### Pull requests
+
+Select an open PR to check its status and follow the issue or PR link. The export change has a failing check even though its agent is idle.
+
+[![PR 87 on the MacBook Pro with failed checks and its linked Linear issue](pull-requests.png)](pull-requests.png)
+
+### Finished
+
+Find merged, closed and abandoned jobs. The inspector keeps the last round and pull request available after the agent has left.
+
+[![A merged job with passing checks, its PR link and a free lease](finished.png)](finished.png)
+
+### Search one Mac
+
+Choose a Mac above the list, then search by title, issue, repository, PR number, workspace or agent. The search field narrows the selected view.
+
+[![Search for the word search on the MacBook Pro returning one job](search.png)](search.png)
+
+## Herdr agents
+
+### All agents
+
+Find a pane by its name, runtime, workspace and host. Selecting a linked agent shows the corresponding Factory job below it.
+
+[![Codex and Claude Code panes from both Macs with a working Codex pane selected](agents.png)](agents.png)
+
+### Blocked
+
+A blocked pane can need input even when it has no Factory job. It stays visible here and in **Needs you**.
+
+[![A blocked Claude Code pane without a linked Factory job](blocked.png)](blocked.png)
+
+### Focus in Herdr
+
+Focus switches to the verified pane on its own Mac. The confirmation names the pane. To interact with the terminal, use Herdr on that Mac.
+
+[![Confirmation that Herdr focused pane w1:p1 on the MacBook Pro](focus.png)](focus.png)
+
+### New Agent
+
+Press **⌘N** to pick the destination, runtime and folder. **Start Agent** creates a separate Herdr workspace without sending a prompt or claiming a Factory job.
+
+[![Codex selected in the New Herdr agent sheet for the MacBook Pro home directory](new-agent.png)](new-agent.png)
+
+### Shared repository warning
+
+Choosing a registered project can put a second agent in a folder already in use. Check the job's lease and worktree before editing.
+
+[![Claude Code selected on the Mac mini with an active repository warning](workspace-warning.png)](workspace-warning.png)
+
+### Session mismatch
+
+When a recorded workspace no longer matches the current agent, the app shows the recorded name and withholds the focus action.
+
+[![A review job with an unmatched recorded agent and no focus button](session-mismatch.png)](session-mismatch.png)
+
+## Macs
+
+### This Mac
+
+The local view shows the processor, physical memory, free memory estimate, dashboard source and Herdr status. Select an agent to open its details.
+
+[![Mac mini with 24 GB of memory and three Herdr agents](local.png)](local.png)
+
+### Add a Mac
+
+Enter a trusted SSH alias or user@address. To use Thunderbolt, choose a destination that routes through the cable.
+
+[![Add a Mac sheet with an example SSH alias](add-mac.png)](add-mac.png)
+
+### Remote Mac
+
+Check the connection row to confirm the return route. Memory and agents belong to the selected machine. **Disconnect Mac** forgets the connection and leaves the agents running.
+
+[![MacBook Pro on Thunderbolt with its own memory reading and four Herdr agents](macs.png)](macs.png)
+
+## Shared jobs
+
+### Inspect a cached copy
+
+In the MacBook Pro view, DEV-201 still appears blocked. **Job source** identifies the local cache. This is the last state that Mac recorded.
+
+[![MacBook Pro cached copy of DEV-201 waiting for a filter choice](cached-job.png)](cached-job.png)
+
+### See the same job in All Macs
+
+The mini's live reading shows DEV-201 has merged. **All Macs** counts it once under **Finished**. **Other copies** names the MacBook Pro so you can inspect its older record. The app leaves both job files untouched.
+
+[![All Macs showing DEV-201 as merged with the MacBook Pro listed under Other copies](reconciled.png)](reconciled.png)
+
+## Connection problems
+
+### Dashboard offline
+
+The Mac still responds over SSH. In this example the dashboard and Herdr are unavailable, so hardware readings and cached jobs remain visible while **New Agent** is disabled for that Mac.
+
+[![Reachable MacBook Pro reporting a local cache and unavailable Herdr](cached.png)](cached.png)
+
+### Mac disconnected
+
+When a poll fails, the last reading stays visible. Actions on that Mac stay disabled until a successful refresh. Use **⌘R** to retry.
+
+[![Disconnected MacBook Pro showing its last reading and a failed SSH connection](disconnected.png)](disconnected.png)
+
+[Back to the app and setup guide](../../README.md)

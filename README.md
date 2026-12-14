@@ -5,10 +5,22 @@ and launch independent Codex or Claude Code sessions on a Mac you choose.
 Each Mac runs its own processes and uses its own RAM. The connection can use
 Thunderbolt networking, Ethernet or Wi-Fi.
 
-![SWE Factory showing synthetic jobs and an agent waiting for input](docs/jobs.png)
+[![Six sample jobs across a Mac mini and MacBook Pro with a Claude Code review selected](docs/jobs.png)](docs/screenshots/README.md#active-jobs)
 
 You can use the agent and Mac views with Herdr alone. Connecting a SWE
 Factory installation adds jobs and job-to-agent matching.
+
+## Screenshots
+
+[Explore all 18 screenshots](docs/screenshots/README.md) of the native app with sample data.
+
+| [Track jobs and decisions](docs/screenshots/README.md#jobs) | [Find and focus Herdr agents](docs/screenshots/README.md#herdr-agents) |
+| --- | --- |
+| [![A job waiting for input](docs/screenshots/needs-you.png)](docs/screenshots/README.md#needs-you) | [![Agents running on both Macs](docs/screenshots/agents.png)](docs/screenshots/README.md#all-agents) |
+| **[Connect a second Mac](docs/screenshots/README.md#macs)** | **[Compare shared jobs](docs/screenshots/README.md#shared-jobs)** |
+| [![Remote memory, Thunderbolt connection and agents](docs/screenshots/macs.png)](docs/screenshots/README.md#remote-mac) | [![A merged job with a cached copy on another Mac](docs/screenshots/reconciled.png)](docs/screenshots/README.md#see-the-same-job-in-all-macs) |
+
+[Start an agent](docs/screenshots/README.md#new-agent) · [Search one Mac](docs/screenshots/README.md#search-one-mac) · [Check a connection](docs/screenshots/README.md#connection-problems)
 
 ## Build and open
 
