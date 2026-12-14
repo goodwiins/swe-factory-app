@@ -97,23 +97,79 @@ def hardware():
                 free=int(free[1]) if free else None, link=link)
 
 
-def dashboard(port=9417):
+def dashboard_json(path, port):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
     try:
-        conn.request("GET", "/api/jobs")
+        conn.request("GET", path)
         response = conn.getresponse()
         if response.status != 200 or not response.getheader("X-Factory-UI-Version"):
             return None
         raw = response.read(4 * CAP + 1)
         data = json.loads(raw) if len(raw) <= 4 * CAP else None
-        if (isinstance(data, dict) and isinstance(data.get("rows"), list)
-                and data.get("source") in ("live", "cache")):
-            return data
+        return data if isinstance(data, dict) else None
     except (OSError, ValueError, RecursionError, http.client.HTTPException):
         pass
     finally:
         conn.close()
     return None
+
+
+def dashboard(port=9417):
+    data = dashboard_json("/api/jobs", port)
+    if data and isinstance(data.get("rows"), list) and data.get("source") in ("live", "cache"):
+        return data
+
+
+def objects(value):
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def history(job, port=9417):
+    if not JOB.fullmatch(job):
+        raise RuntimeError("Invalid job ID.")
+    data = dashboard_json("/api/jobs/" + job, port)
+    if not data or data.get("id") != job or not isinstance(data.get("rounds"), list):
+        raise RuntimeError("Review history unavailable. Check the dashboard on this Mac.")
+    # Project the dashboard's verdicts only. Never return the raw job, session or artifact data.
+    rounds = []
+    for r in objects(data["rounds"])[-100:]:
+        n = number(r.get("round"))
+        if n is None:
+            continue
+        reviews = []
+        for entry in objects(r.get("reviews"))[:40]:
+            state, file = text(entry.get("state"), 64), text(entry.get("file"), 64)
+            reviews.append(dict(lens=text(entry.get("lens"), 64), state=state, file=file,
+                                mismatch=entry.get("mismatch") is True))
+        verify = r.get("verify") if isinstance(r.get("verify"), dict) else {}
+        rounds.append(dict(round=n, reviews=reviews, verdict=text(verify.get("verdict"), 64),
+                           why=text(verify.get("why"), 320), shadow=verify.get("field") == "verify_shadow"))
+    return dict(id=job, rounds=rounds[::-1])
+
+
+def decision(job, kind, port=9417):
+    if not JOB.fullmatch(job) or kind not in ("defect", "policy"):
+        raise RuntimeError("Check this decision in the owner session.")
+    data = dashboard_json("/api/jobs/" + job + "/artifact/decision", port) or {}
+    body = data.get("text")
+    if data.get("key") == "decision" and isinstance(body, str):
+        lines = body.splitlines()
+        if len(lines) >= 3 and lines[0].strip() == "ESCALATE" and lines[1].strip() == "KIND: " + kind.upper():
+            section = re.search(r"(?ms)^## For the human[ \t]*\n(.*?)(?=^## |\Z)", body)
+            if section and section[1].strip():
+                explanation = section[1].strip()
+                return dict(id=job, explanation=explanation[:4000] + ("…" if len(explanation) > 4000 else ""))
+    raise RuntimeError("No matching decision on this Mac. Check the owner session.")
+
+
+def check_rows(checks):
+    rows = []
+    for check in objects(checks.get("checks"))[:60]:
+        url = text(check.get("url"), 340)
+        rows.append(dict(name=text(check.get("name")), workflow=text(check.get("workflow")),
+                         state=text(check.get("state"), 25),
+                         url=url if re.fullmatch(r"https://github\.com/[A-Za-z0-9._/-]{1,300}", url) else None))
+    return rows
 
 
 def job_cache(job):
@@ -170,8 +226,17 @@ def job_row(row, source):
     valid = pr and source != "offline" and re.fullmatch(
         r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9._-]*/pull/" + str(pr), url)
     identity, updated = shared_identity(row, source, issue)
+    checks = checks if isinstance(checks, dict) else {}
+    waits = [dict(job=w["job"], kind=text(w.get("kind"), 64)) for w in objects(row.get("waits_on"))[:100]
+             if isinstance(w.get("job"), str) and JOB.fullmatch(w["job"])]
+    owner = row.get("lease") if isinstance(row.get("lease"), dict) else {}
     return dict(id=row["id"], title=text(row.get("title")), phase=text(row.get("phase")) or "unknown",
                 identity=identity, updatedAt=updated,
+                escalation=text(row.get("kind"), 40) if row.get("phase") == "escalated" else "",
+                maxRounds=number(row.get("max_rounds")), age=number(row.get("age_s")),
+                cacheAge=number(row.get("cache_age_s")), heartbeat=number(row.get("lease_beat_age_s")),
+                leaseHost=text(owner.get("host")), dependencies=waits,
+                checks=check_rows(checks), moreChecks=number(checks.get("more")),
                 repo=text(row.get("repo")), issue=issue, issueURL=linear_url if linked else None,
                 pr=pr, prURL=url if valid else None, ci=text(ci), round=number(row.get("round")),
                 hold=text(row.get("hold"), 320), home=text(row.get("home")),
@@ -330,6 +395,10 @@ def start(kind, project, nonce):
 def main(args):
     if args == ["snapshot"]:
         return snapshot()
+    if len(args) == 2 and args[0] == "history":
+        return history(args[1])
+    if len(args) == 3 and args[0] == "decision":
+        return decision(*args[1:])
     if args == ["hardware"]:
         return hardware()
     if len(args) == 2 and args[0] == "focus":

@@ -28,7 +28,9 @@ Factory installation adds jobs and job-to-agent matching.
 
 ## Screenshots
 
-[Explore all 18 screenshots](docs/screenshots/README.md) of the native app with sample data.
+[Explore all 24 screenshots](docs/screenshots/README.md) of the native app with sample data.
+
+[![Active Jobs board with working, attention, waiting and unconfirmed lanes](docs/screenshots/board.png)](docs/screenshots/README.md#kanban-board)
 
 | [Track jobs and decisions](docs/screenshots/README.md#jobs) | [Find and focus Herdr agents](docs/screenshots/README.md#herdr-agents) |
 | --- | --- |
@@ -74,6 +76,35 @@ every 15 seconds while the window is open. A failed poll retains the previous
 reading and disables actions for that Mac. **Disconnect Mac** removes the
 destination without stopping work on it.
 
+## Active jobs
+
+**Open** counts unfinished Factory jobs on the selected Macs. **Working** counts
+open jobs with a linked Herdr agent reporting work on a reachable Mac. Select
+the working count to narrow the list. Idle, done and blocked agents are waiting.
+A missing link leaves activity unknown. The board groups each job once, giving
+confirmed work priority, then offline readings, attention, waiting and unknown
+activity. Select a card to return to its inspector.
+
+- Filter by agent activity, repository, phase and PR checks. Sort by attention,
+  job age or the last recorded update. Counts above the filters cover the selected
+  Macs. The result count reflects filters and search.
+- Follow a dependency to its job on the same Mac. Failed checks are visible
+  immediately. Expand **PR checks** for the remaining checks. Expand **Review
+  history** to fetch verdicts and verification from that Mac over the existing
+  connection. Refresh reviews separately when needed.
+- For defect and policy escalations, expand **Recorded decision** to read the
+  human-facing section of the local decision file. The local file may be older
+  than the live phase. Sensitive decisions stay in the owner session. No action
+  in the board approves, retries or moves a job.
+- A failed refresh or a reading older than 45 seconds marks the Mac offline.
+  Its last snapshot remains visible, agent actions turn off and its workers stop
+  contributing to live counts. Herdr status duration starts when the app observes
+  that state and resets after a gap. Job change times come from the local record.
+- Select the **bell** to opt in to macOS notifications for linked agents finishing
+  or needing input, new escalations and changed holds. Leave the window open.
+  The app compares consecutive readings, so opening the app or reconnecting a Mac
+  does not replay old alerts. Selecting an alert opens its job on the reporting Mac.
+
 ## Jobs and agents
 
 - **Jobs** reads the optional SWE Factory web dashboard on each Mac
@@ -106,8 +137,9 @@ destination without stopping work on it.
   Mac, runtime and folder checks the previous name first. Check Herdr before
   retrying. A partial launch can leave an empty workspace.
 
-The app stores SSH destinations and identifiers for unconfirmed launches in
-its preferences. It does not save job snapshots or terminal contents to disk.
+The app stores SSH destinations, alert preferences and identifiers for unconfirmed
+launches in its preferences. If enabled, macOS notifications can show Mac names
+and issue IDs. The app does not save job snapshots or terminal contents to disk.
 Its use of SSH honors the local user's SSH configuration and disables agent
 forwarding. Only add Macs you trust.
 

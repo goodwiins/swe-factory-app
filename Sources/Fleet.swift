@@ -1,8 +1,9 @@
 import SwiftUI
 import Sparkle
+import UserNotifications
 
 @MainActor
-final class Fleet: ObservableObject {
+final class Fleet: NSObject, ObservableObject {
     @Published var targets = [""] + (UserDefaults.standard.stringArray(forKey: "Macs") ?? []).filter(Probe.valid)
     @Published var machines: [String: Mac] = [:]
     @Published var errors: [String: String] = [:]
@@ -14,14 +15,27 @@ final class Fleet: ObservableObject {
     @Published var page: SectionID = .machines
     @Published var selection: String?
     @Published var query = ""
+    @Published var filters = QueueFilter()
+    @Published var board = false
+    @Published var alertsEnabled = UserDefaults.standard.bool(forKey: "JobAlerts")
+    @Published var requestingAlerts = false
+    private var pendingReads: [String: UUID] = [:]
+
+    var offline: Set<String> {
+        Set(errors.keys).union(updated.compactMap { id, date in
+            Date().timeIntervalSince(date) > 45 ? id : nil
+        })
+    }
 
     var visible: [Mac] {
         targets.filter { scope == nil || scope == $0 }.compactMap { machines[$0] }
     }
-    var items: [Item] { Item.combined(visible, disconnected: Set(errors.keys)) }
+    var items: [Item] { Item.combined(visible, disconnected: offline) }
+    var openJobs: [Item] { items.filter { $0.belongs(to: .queue) } }
     var filtered: [Item] {
-        items.filter { $0.belongs(to: page) && (query.isEmpty || $0.search.localizedCaseInsensitiveContains(query)) }
-            .sorted {
+        let results = items.filter { $0.belongs(to: page) && (query.isEmpty || $0.search.localizedCaseInsensitiveContains(query)) }
+        if page == .queue { return filters.apply(results) }
+        return results.sorted {
                 if $0.attention != $1.attention { return $0.attention }
                 if $0.isAgent { return $0.heading.localizedStandardCompare($1.heading) == .orderedAscending }
                 return ($0.job?.id ?? "") > ($1.job?.id ?? "")
@@ -30,8 +44,29 @@ final class Fleet: ObservableObject {
 
     func select(_ section: SectionID) {
         page = section
+        board = false
+        filters = QueueFilter()
         selection = nil
         query = ""
+    }
+
+    func reveal(_ id: String, on host: String) {
+        guard let item = machines[host].flatMap({ Item.all($0).first { !$0.isAgent && $0.job?.id == id } }) else {
+            notice = "This job is unavailable on \(label(host)). Refresh the Mac and try again."
+            return
+        }
+        scope = host
+        select(item.job?.finished == true ? .history : .queue)
+        selection = item.id
+    }
+
+    func evidence<T: Decodable>(_ action: Action, on target: String) async throws -> T {
+        guard targets.contains(target), !offline.contains(target) else { throw Failure("Mac offline.") }
+        let data = try await request(action, target)
+        if let reply = try? JSONDecoder().decode([String: String].self, from: data), let error = reply["error"] {
+            throw Failure(error)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
     }
 
     func add(_ target: String) {
@@ -44,6 +79,8 @@ final class Fleet: ObservableObject {
     func remove(_ target: String) {
         guard !target.isEmpty else { return }
         targets.removeAll { $0 == target }
+        pendingReads[target] = nil
+        loading.remove(target)
         if scope == target { scope = nil }
         machines[target] = nil
         errors[target] = nil
@@ -64,19 +101,32 @@ final class Fleet: ObservableObject {
 
     func refresh() {
         for target in targets where !loading.contains(target) {
+            let read = UUID()
+            pendingReads[target] = read
             loading.insert(target)
             Task {
-                defer { loading.remove(target) }
+                defer {
+                    if pendingReads[target] == read {
+                        pendingReads[target] = nil
+                        loading.remove(target)
+                    }
+                }
                 do {
                     let data = try await request(.snapshot, target)
                     var mac = try JSONDecoder().decode(Mac.self, from: data)
-                    guard targets.contains(target) else { return }
+                    guard pendingReads[target] == read else { return }
                     mac.id = target
+                    mac.trackActivity(since: offline.contains(target) ? nil : machines[target], now: Date())
+                    if alertsEnabled && !offline.contains(target) {
+                        for event in JobEvent.changes(from: machines[target], to: mac) {
+                            notify(event, on: mac)
+                        }
+                    }
                     machines[target] = mac
                     updated[target] = Date()
                     errors[target] = nil
                 } catch {
-                    guard targets.contains(target) else { return }
+                    guard pendingReads[target] == read else { return }
                     errors[target] = error.localizedDescription
                 }
             }
@@ -121,6 +171,7 @@ struct FactoryApp: App {
                 .environmentObject(fleet)
                 .frame(minWidth: 990, minHeight: 590)
                 .task {
+                    UNUserNotificationCenter.current().delegate = fleet
                     while !Task.isCancelled {
                         fleet.refresh()
                         try? await Task.sleep(for: .seconds(15))

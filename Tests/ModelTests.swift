@@ -64,6 +64,48 @@ struct ModelTests {
         precondition(alerts.count == 2 && alerts.allSatisfy { $0.isAgent && $0.mac.id == "peer" })
         precondition(count(Item.all(peer), .needs) == 2)
         precondition(count(Item.all(host("peer", current.jobs, agents)), .needs) == 2)
+
+        func agent(_ status: String, _ proof: String = "same") -> Agent {
+            Agent(id: "w3:p1", name: "review", kind: "Codex", status: status, workspace: "review",
+                  proof: proof, job: "job-1", focused: false)
+        }
+        var first = job(1, "review", live: true, repo: "demo", time: 123)
+        first.age = 80
+        var other = job(2, "blocked", live: true, repo: "reader", time: 456)
+        other.age = 390
+        other.dependencies = [JobDependency(job: first.id, kind: "build")]
+        let a = host("a", [first, other])
+        var b = host("b", [first], [agent("working")])
+        let rows = Item.combined([a, b]).filter { $0.belongs(to: .queue) }
+        precondition(rows.count == 2 && rows[0].otherWorkers == ["b"] && rows[0].lane == .working)
+        precondition(rows[1].lane == .needs && rows[1].reasons == ["Waiting on 1 job"])
+        precondition(QueueFilter(activity: .working).apply(rows).map(\.job?.id) == [first.id])
+        precondition(QueueFilter(repo: "reader", phase: "blocked").apply(rows).count == 1)
+        precondition(QueueFilter(ci: "fail").apply(rows).isEmpty)
+        for sort in [QueueOrder.attention, .recent, .oldest] {
+            precondition(QueueFilter(order: sort).apply(rows).first?.job?.id == other.id)
+        }
+        precondition(QueueFilter(order: .newest).apply(rows).first?.job?.id == first.id)
+        precondition(Item.combined([a,b], disconnected: ["b"]).first?.activity == .unknown)
+        let lost = Item.combined([b], disconnected: ["b"])
+        precondition(lost[0].activity == .offline && lost[0].lane == .unknown)
+        precondition(Item.combined([b])[0].activity == .working)
+        let t = Date()
+        b.trackActivity(since: nil, now: t)
+        var still = b
+        still.trackActivity(since: b, now: t.addingTimeInterval(15))
+        precondition(still.agents[0].observedSince == t)
+        var done = host("b", [first], [agent("done")])
+        done.trackActivity(since: b, now: t.addingTimeInterval(20))
+        precondition(done.agents[0].observedSince != t)
+        precondition(JobEvent.changes(from: b, to: done).map(\.message) == ["Agent finished"])
+        precondition(JobEvent.changes(from: done, to: done).isEmpty)
+        precondition(JobEvent.changes(from: nil, to: done).isEmpty)
+        precondition(JobEvent.changes(from: b, to: host("b", [first], [agent("done","replaced")])).isEmpty)
+        precondition(JobEvent.changes(from: b, to: host("b", [first], [agent("blocked")])).count == 1)
+        let escalation = host("b", [job(1, "escalated", live: true)])
+        precondition(JobEvent.changes(from: b, to: escalation).map(\.message) == ["Decision needed"])
+        precondition(JobEvent.changes(from: b, to: host("b", [job(1, "escalated")])).isEmpty)
     }
 
     static func main() throws {
@@ -80,6 +122,10 @@ struct ModelTests {
         for id in ["", "-t", "a b", "user@-host", "host;cmd", "a\nb"] { precondition(!Probe.valid(id)) }
         let unsafe = try? Probe.run(.start("claude", "$HOME", "abc"), on: "work-laptop", script: probe)
         precondition(unsafe == nil)
+        for bad in [Action.history("../bad"), .decision("2026-12-14-ok", "not allowed")] {
+            let rejected = try? Probe.run(bad, on: "", script: probe)
+            precondition(rejected == nil)
+        }
         let data = try Probe.run(.snapshot, on: "", script: probe)
         let local = try JSONDecoder().decode(Mac.self, from: data)
         var remote = local
@@ -94,6 +140,6 @@ struct ModelTests {
         precondition(all.filter { $0.belongs(to: .agents) }.count == 6)
         precondition(all.filter { $0.belongs(to: .blocked) }.count == 2)
         precondition(all.filter { $0.search.contains("DEV-204") && $0.agent != nil }.count == 4)
-        print("Swift probe, search, filters, cross-Mac identity and validation passed")
+        print("Swift probe, search, job filters, board, offline activity, alerts and cross-Mac identity passed")
     }
 }

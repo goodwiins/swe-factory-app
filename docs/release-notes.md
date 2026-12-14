@@ -1,3 +1,10 @@
+## Active Jobs in 0.3.0
+
+- Separate open jobs from confirmed work. Switch between list and board, then filter by Mac, activity, repository, phase or CI.
+- Follow blockers, see failed checks and expand review history on either Mac. Inspect the job age, last recorded change and lease heartbeat when available.
+- Spot offline Macs and keep their last readings without counting stale agents as working.
+- Use the bell in Active Jobs to opt in to completion and decision notifications. Keep the window open for alerts.
+
 ## Install on an Apple silicon Mac
 
 1. Download **SWE-Factory.dmg** below and open it.

@@ -14,6 +14,42 @@ Choose **All Macs** to see work across machines. Each row names its Mac. Select 
 
 [![Six active jobs across two Macs with a Claude Code review selected](../jobs.png)](../jobs.png)
 
+### Kanban board
+
+Choose the board icon to group work across Macs. Select a card to see the job details.
+
+[![Working agents, attention reasons, waiting and unconfirmed jobs](board.png)](board.png)
+
+### Filters and sorting
+
+Filter by repository, phase, checks or activity. The selected repository has three jobs, sorted oldest first.
+
+[![Filtered jobs with a failed export check](filters.png)](filters.png)
+
+### Review history
+
+Expand review history to fetch the selected job's review rounds from its Mac. The dashboard reports the recorded verdict and flags file disagreements.
+
+[![Expanded review round with verification and correctness verdicts](history.png)](history.png)
+
+### Recorded decisions
+
+Expand a policy or defect escalation for its recorded explanation. Use the Factory owner session to respond.
+
+[![Recorded policy question about document retention](decision.png)](decision.png)
+
+### Job alerts
+
+The filled bell indicates that notifications are enabled. Alerts use the Mac name and issue ID when available.
+
+[![Active Jobs toolbar with the alerts bell enabled](alerts.png)](alerts.png)
+
+### Offline jobs
+
+Keep the last reading visible when a Mac loses its connection. The working count excludes disconnected agents.
+
+[![Three retained MacBook Pro jobs marked offline with no confirmed workers](offline-jobs.png)](offline-jobs.png)
+
 ### Needs you
 
 Check this list for decisions, failed checks and blocked agents. Here the importer needs a choice between two versions of a document.

@@ -101,6 +101,54 @@ class ProbeTest(unittest.TestCase):
             with patch.object(probe, "dashboard", return_value=dict(source="live", rows=[dict(row, id=JOB)])):
                 self.assertIsNone(probe.snapshot()["jobs"][0].get("identity"))
 
+    def test_active_job_summary(self):
+        link = "https://github.com/example/demo/actions/runs/1/job/2"
+        row = dict(id=JOB, phase="escalated", kind="POLICY", age_s=45, cache_age_s=23,
+                   lease_beat_age_s=8, lease=dict(host="mini", token="private"), max_rounds=4,
+                   waits_on=[None, dict(job=JOB, kind="review"), dict(job="../path")],
+                   checks=dict(state="fail", more=3, checks=[
+                       dict(name="Build", state="fail", workflow="Swift", url=link, raw="private"),
+                       dict(name="Test", url="file:///private")]))
+        out = probe.job_row(row, "live")
+        self.assertEqual((out["age"], out["cacheAge"], out["maxRounds"]), (45, 23, 4))
+        self.assertEqual((out["leaseHost"], out["heartbeat"], out["escalation"]), ("mini", 8, "POLICY"))
+        self.assertEqual(out["dependencies"], [dict(job=JOB, kind="review")])
+        self.assertEqual(out["checks"][0]["url"], link)
+        self.assertIsNone(out["checks"][1]["url"])
+        self.assertNotIn("private", json.dumps(out))
+        self.assertEqual(probe.job_row(row, "offline")["checks"], [])
+
+    def test_selected_history_only_returns_review_fields(self):
+        doc = dict(id=JOB, summary={"local": "private"}, artifacts=["private"], rounds=[
+            dict(round="1", reviews=[]),
+            dict(round="2", reviews=[dict(lens="code", state="pass", file="fail", mismatch=True, raw="private")],
+                 verify=dict(field="verify_shadow", verdict="fail", why="failed test", raw="private"))])
+        with patch.object(probe, "dashboard_json", return_value=doc) as api:
+            with self.assertRaises(RuntimeError):
+                probe.history("../other")
+            api.assert_not_called()
+            out = probe.main(["history", JOB])
+            api.assert_called_once_with("/api/jobs/" + JOB, 9417)
+            self.assertEqual([r["round"] for r in out["rounds"]], [2, 1])
+            self.assertTrue(out["rounds"][0]["reviews"][0]["mismatch"])
+            self.assertTrue(out["rounds"][0]["shadow"])
+            self.assertNotIn("private", json.dumps(out))
+            doc["id"] = "other"
+            with self.assertRaises(RuntimeError):
+                probe.history(JOB)
+
+    def test_bounded_owner_explanation(self):
+        doc = dict(key="decision", text="ESCALATE\nKIND: POLICY\n## For the human\nChoose a version.\n## Other\nprivate")
+        with patch.object(probe, "dashboard_json", return_value=doc) as api:
+            for job, kind in [(JOB, "sensitive"), ("../", "policy")]:
+                with self.assertRaises(RuntimeError):
+                    probe.decision(job, kind)
+            api.assert_not_called()
+            self.assertEqual(probe.main(["decision", JOB, "policy"])["explanation"], "Choose a version.")
+            api.assert_called_once_with("/api/jobs/" + JOB + "/artifact/decision", 9417)
+            with self.assertRaises(RuntimeError):
+                probe.decision(JOB, "defect")
+
     def test_loopback_dashboard_contract(self):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):

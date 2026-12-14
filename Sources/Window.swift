@@ -13,119 +13,162 @@ struct FactoryWindow: View {
     @WindowState private var address = ""
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: Binding(get: { fleet.page }, set: { fleet.select($0) })) {
-                let items = fleet.items
-                Section("Factory") {
-                    ForEach([SectionID.queue, .needs, .prs, .history]) { section in
-                        Label(section.rawValue, systemImage: section.icon)
-                            .badge(items.filter { $0.belongs(to: section) }.count).tag(section)
+        Group {
+            if fleet.board && fleet.page == .queue {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    VStack(spacing: 0) {
+                        banner
+                        JobBoard()
                     }
+                    .navigationTitle("Active jobs")
                 }
-                Section("Herdr") {
-                    ForEach([SectionID.agents, .blocked]) { section in
-                        Label(section.rawValue, systemImage: section.icon)
-                            .badge(items.filter { $0.belongs(to: section) }.count).tag(section)
-                    }
-                }
-                Section("Machines") {
-                    Label("Macs", systemImage: SectionID.machines.icon)
-                        .badge(fleet.targets.count).tag(SectionID.machines)
+            } else {
+                NavigationSplitView {
+                    sidebar
+                } content: {
+                    contentPane
+                } detail: {
+                    detailPane
                 }
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 174, ideal: 205, max: 280)
-            .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(fleet.targets, id: \.self) { id in
-                        Button {
-                            fleet.scope = id
-                            fleet.select(.machines)
-                        } label: {
-                            HStack {
-                                Circle().fill(fleet.color(id)).frame(width: 7, height: 7)
-                                Text(fleet.label(id)).lineLimit(1)
-                                Spacer()
-                                Text(fleet.machines[id]?.memory ?? "—").foregroundStyle(.secondary)
-                            }
-                            .contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                    Divider()
-                    Button("Add Mac", systemImage: "plus") { add = true }.buttonStyle(.plain)
+        }
+        .toolbar {
+            if fleet.page == .queue {
+                Button(fleet.board ? "List" : "Board", systemImage: fleet.board ? "list.bullet" : "rectangle.split.3x1") {
+                    fleet.board.toggle()
                 }
-                .font(.callout).padding()
+                .help(fleet.board ? "Show list" : "Show Kanban board")
+                Button(fleet.alertsEnabled ? "Disable job alerts" : "Enable job alerts",
+                       systemImage: fleet.alertsEnabled ? "bell.fill" : "bell") {
+                    fleet.setAlerts(!fleet.alertsEnabled)
+                }
+                .disabled(fleet.requestingAlerts)
+                .help(fleet.alertsEnabled ? "Turn off job alerts" : "Notify when an agent finishes or needs input, or a job needs a decision")
             }
-            .navigationTitle("SWE Factory")
-        } content: {
-            VStack(spacing: 0) {
-                if fleet.page == .machines {
-                    List(selection: $fleet.scope) {
-                        ForEach(fleet.targets, id: \.self) { id in
-                            MacRow(target: id).tag(id)
-                        }
-                    }
-                    .listStyle(.inset)
-                } else {
-                    HStack {
-                        Picker("Mac", selection: $fleet.scope) {
-                            Text("All Macs").tag(nil as String?)
-                            ForEach(fleet.targets, id: \.self) { id in Text(fleet.label(id)).tag(Optional(id)) }
-                        }.pickerStyle(.menu).labelsHidden().fixedSize()
-                        Spacer()
-                        let noun = fleet.page == .needs ? "item" : (fleet.page.showsAgents ? "agent" : "job")
-                        Text("\(fleet.filtered.count) \(noun)\(fleet.filtered.count == 1 ? "" : "s")")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    Divider()
-                    queue
-                }
-                Divider()
-                HStack {
-                    if !fleet.loading.isEmpty { ProgressView().controlSize(.small) }
-                    Text(fleet.status).lineLimit(2)
-                    Spacer()
-                    Button { fleet.refresh() } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }.buttonStyle(.plain).help("Refresh Macs (⌘R)")
-                }
-                .foregroundStyle(.secondary).font(.caption).padding(12)
-            }
-            .navigationTitle(fleet.page.rawValue)
-            .navigationSplitViewColumnWidth(min: 285, ideal: 360, max: 520)
-        } detail: {
-            VStack(spacing: 0) {
-                if let note = fleet.notice {
-                    HStack {
-                        Text(note).textSelection(.enabled)
-                        Spacer()
-                        Button { fleet.notice = nil } label: { Image(systemName: "xmark") }
-                            .buttonStyle(.plain).accessibilityLabel("Dismiss")
-                    }.padding().background(.tint.opacity(0.08))
-                }
-                if fleet.page == .machines {
-                    machine(fleet.scope ?? "")
-                } else if let item = fleet.filtered.first(where: { $0.id == fleet.selection }) ?? fleet.filtered.first {
-                    Inspector(item: item)
-                        .id(item.id)
-                } else {
-                    ContentUnavailableView(fleet.query.isEmpty ? "No \(fleet.page.rawValue.lowercased())" : "No results",
-                                           systemImage: fleet.page.icon,
-                                           description: Text(fleet.query.isEmpty ? "Check your Macs or select a different view." : "Try a different search."))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .toolbar {
-                Button("New Agent", systemImage: "plus") { begin(fleet.scope ?? "") }
-                    .keyboardShortcut("n")
-                    .disabled(fleet.available.isEmpty || (fleet.scope.map { !fleet.available.contains($0) } ?? false))
-                    .help("New Herdr agent (⌘N)")
-            }
+            Button("New Agent", systemImage: "plus") { begin(fleet.scope ?? "") }
+                .keyboardShortcut("n")
+                .disabled(fleet.available.isEmpty || (fleet.scope.map { !fleet.available.contains($0) } ?? false))
+                .help("New Herdr agent (⌘N)")
         }
         .labeledContentStyle(FactStyle())
         .sheet(isPresented: $add) { connectionSheet }
         .sheet(isPresented: $launch) { launchSheet }
+    }
+
+    private var sidebar: some View {
+        List(selection: Binding(get: { fleet.page }, set: { fleet.select($0) })) {
+            let items = fleet.items
+            Section("Factory") {
+                ForEach([SectionID.queue, .needs, .prs, .history]) { section in
+                    Label(section.rawValue, systemImage: section.icon)
+                        .badge(items.filter { $0.belongs(to: section) }.count).tag(section)
+                }
+            }
+            Section("Herdr") {
+                ForEach([SectionID.agents, .blocked]) { section in
+                    Label(section.rawValue, systemImage: section.icon)
+                        .badge(items.filter { $0.belongs(to: section) }.count).tag(section)
+                }
+            }
+            Section("Machines") {
+                Label("Macs", systemImage: SectionID.machines.icon)
+                    .badge(fleet.targets.count).tag(SectionID.machines)
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: 174, ideal: 205, max: 280)
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(fleet.targets, id: \.self) { id in
+                    Button {
+                        fleet.scope = id
+                        fleet.select(.machines)
+                    } label: {
+                        HStack {
+                            Circle().fill(fleet.color(id)).frame(width: 7, height: 7)
+                            Text(fleet.label(id)).lineLimit(1)
+                            Spacer()
+                            Text(fleet.machines[id]?.memory ?? "—").foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                Divider()
+                Button("Add Mac", systemImage: "plus") { add = true }.buttonStyle(.plain)
+            }
+            .font(.callout).padding()
+        }
+        .navigationTitle("SWE Factory")
+    }
+
+    private var contentPane: some View {
+        VStack(spacing: 0) {
+            if fleet.page == .machines {
+                List(selection: $fleet.scope) {
+                    ForEach(fleet.targets, id: \.self) { id in
+                        MacRow(target: id).tag(id)
+                    }
+                }
+                .listStyle(.inset)
+            } else {
+                HStack {
+                    Picker("Mac", selection: $fleet.scope) {
+                        Text("All Macs").tag(nil as String?)
+                        ForEach(fleet.targets, id: \.self) { id in Text(fleet.label(id)).tag(Optional(id)) }
+                    }.pickerStyle(.menu).labelsHidden().fixedSize()
+                    Spacer()
+                    let noun = fleet.page == .needs ? "item" : (fleet.page.showsAgents ? "agent" : "job")
+                    Text("\(fleet.filtered.count) \(noun)\(fleet.filtered.count == 1 ? "" : "s")")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                Divider()
+                if fleet.page == .queue { QueueControls(); Divider() }
+                queue
+            }
+            Divider()
+            HStack {
+                if !fleet.loading.isEmpty { ProgressView().controlSize(.small) }
+                Text(fleet.status).lineLimit(2)
+                Spacer()
+                Button { fleet.refresh() } label: {
+                    Image(systemName: "arrow.clockwise")
+                }.buttonStyle(.plain).help("Refresh Macs (⌘R)")
+            }
+            .foregroundStyle(.secondary).font(.caption).padding(12)
+        }
+        .navigationTitle(fleet.page.rawValue)
+        .navigationSplitViewColumnWidth(min: 285, ideal: 360, max: 520)
+    }
+
+    @ViewBuilder private var banner: some View {
+        if let note = fleet.notice {
+            HStack {
+                Text(note).textSelection(.enabled)
+                Spacer()
+                Button { fleet.notice = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).accessibilityLabel("Dismiss")
+            }.padding().background(.tint.opacity(0.08))
+        }
+    }
+
+    private var detailPane: some View {
+        VStack(spacing: 0) {
+            banner
+            if fleet.page == .machines {
+                machine(fleet.scope ?? "")
+            } else if let item = fleet.filtered.first(where: { $0.id == fleet.selection }) ?? fleet.filtered.first {
+                Inspector(item: item)
+                    .id(item.id)
+            } else {
+                ContentUnavailableView(fleet.query.isEmpty && !fleet.filters.hasFilters ? "No \(fleet.page.rawValue.lowercased())" : "No results",
+                                       systemImage: fleet.page.icon,
+                                       description: Text(fleet.query.isEmpty && !fleet.filters.hasFilters ? "Check your Macs or select a different view." : "Try a different search."))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var queue: some View {
@@ -136,8 +179,13 @@ struct FactoryWindow: View {
             }
         }
         .listStyle(.inset)
+        // Rebuild the native table when a filter also reorders its selected row.
+        // Otherwise AppKit can re-enter its selection delegate during the update.
+        .id(fleet.filters)
         .searchable(text: $fleet.query, placement: .automatic, prompt: "Jobs, issues, agents")
-        .onChange(of: items.map(\.id), initial: true) { _, ids in
+        .task(id: items.map(\.id)) {
+            let ids = items.map(\.id)
+            guard !Task.isCancelled else { return }
             if !ids.contains(fleet.selection ?? "") { fleet.selection = ids.first }
         }
     }
@@ -176,8 +224,8 @@ struct FactoryWindow: View {
                         }.padding(10)
                     }
                     VStack(spacing: 12) {
-                        LabeledContent("Job source", value: fleet.errors[id] == nil ? mac.sourceName : "Last reading")
-                        LabeledContent("Herdr", value: fleet.errors[id] == nil ? mac.herdrError ?? "Connected" : "Offline")
+                        LabeledContent("Job source", value: fleet.offline.contains(id) ? "Last reading" : mac.sourceName)
+                        LabeledContent("Herdr", value: fleet.offline.contains(id) ? "Offline" : mac.herdrError ?? "Connected")
                         if let date = fleet.updated[id] { LabeledContent("Last reading") { Text(date, style: .time) } }
                         if mac.recordError { Label("Some Factory session records could not be read.", systemImage: "exclamationmark.triangle") }
                     }
@@ -203,7 +251,7 @@ struct FactoryWindow: View {
                                 Image(systemName: "terminal").foregroundStyle(.secondary)
                                 Text(agent.heading).lineLimit(1)
                                 Spacer()
-                                Status(value: agent.status)
+                                Status(value: fleet.offline.contains(id) ? "Last seen · \(agent.status)" : agent.status)
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
@@ -279,13 +327,13 @@ struct FactoryWindow: View {
 
 extension Fleet {
     var available: [String] {
-        targets.filter { machines[$0] != nil && errors[$0] == nil && machines[$0]?.herdrError == nil && !acting.contains($0) }
+        targets.filter { machines[$0] != nil && !offline.contains($0) && machines[$0]?.herdrError == nil && !acting.contains($0) }
     }
     func label(_ id: String) -> String { machines[id]?.name ?? (id.isEmpty ? "This Mac" : id) }
-    func color(_ id: String) -> Color { errors[id] != nil ? .orange : (machines[id] == nil ? .secondary : .green) }
+    func color(_ id: String) -> Color { offline.contains(id) ? .orange : (machines[id] == nil ? .secondary : .green) }
     var status: String {
         if !acting.isEmpty { return "Waiting for Herdr…" }
-        if !errors.isEmpty { return "\(errors.count) offline · Check Macs for details" }
+        if !offline.isEmpty { return "\(offline.count) offline · Check Macs for details" }
         if !loading.isEmpty { return "Updating Macs…" }
         if machines.values.contains(where: { $0.herdrError != nil }) { return "Herdr unavailable · Check Macs" }
         let count = machines.count
@@ -307,9 +355,13 @@ struct MacRow: View {
             }
             if let mac = fleet.machines[target] {
                 Text("\(mac.chip) · \(mac.link)").foregroundStyle(.secondary)
-                Text("\(mac.agents.count) agents · \(mac.agents.filter { $0.status == "working" }.count) working").font(.callout)
+                if fleet.offline.contains(target) {
+                    Text("\(mac.agents.count) agents at last reading").font(.callout)
+                } else {
+                    Text("\(mac.agents.count) agents · \(mac.agents.filter { $0.status == "working" }.count) working").font(.callout)
+                }
             }
-            if fleet.errors[target] != nil {
+            if fleet.offline.contains(target) {
                 Text("Offline").foregroundStyle(.orange)
             } else if fleet.machines[target]?.herdrError != nil {
                 Text("Herdr unavailable").foregroundStyle(.orange)

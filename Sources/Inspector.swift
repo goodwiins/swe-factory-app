@@ -15,7 +15,7 @@ struct Status: View {
     private var color: Color {
         switch value.lowercased() {
         case "escalated", "blocked", "fail": .orange
-        case "working", "build", "review": .blue
+        case "working", "working now", "build", "review": .blue
         case "done", "pass", "merged": .green
         case "pr open": .purple
         default: .secondary
@@ -30,18 +30,21 @@ struct Status: View {
 }
 
 struct ItemRow: View {
+    @EnvironmentObject var fleet: Fleet
     let item: Item
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 if item.isAgent, let a = item.agent {
-                    Status(value: a.status)
+                    Status(value: item.offline ? "offline" : a.status)
                 } else if let job = item.job {
                     Text(job.issue.isEmpty ? job.repo : job.issue).font(.callout.weight(.medium))
                     if let pr = job.pr { Text("#\(pr)").foregroundStyle(.secondary) }
                 }
                 Spacer()
-                if item.attention { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
+                if let age = item.job?.age, !item.isAgent, item.job?.finished == false {
+                    Text(elapsed(age)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
                 Text(item.mac.name).lineLimit(1).font(.caption).foregroundStyle(.secondary)
             }
             Text(item.heading).font(.headline).lineLimit(2)
@@ -54,11 +57,28 @@ struct ItemRow: View {
                 } else if let job = item.job {
                     Status(value: job.phaseName)
                     Spacer()
-                    if let agent = item.agent {
-                        Text(agent.kind).foregroundStyle(.secondary)
+                    if !item.otherWorkers.isEmpty {
+                        Text("Working · " + item.otherWorkers.map(fleet.label).joined(separator: ", ")).foregroundStyle(.blue)
+                    } else if let agent = item.agent, !item.offline {
+                        Text(agent.kind).lineLimit(1).foregroundStyle(.secondary)
                         if agent.status != job.phase { Status(value: agent.status) }
+                    } else if !item.offline && !job.finished {
+                        Text("Unknown activity").foregroundStyle(.secondary)
                     }
                 }
+            }.font(.callout).lineLimit(1)
+            if item.attention {
+                Label(item.reasons.joined(separator: " · "), systemImage: "exclamationmark.circle.fill")
+                    .lineLimit(2).foregroundStyle(.orange).font(.caption.weight(.medium))
+            }
+            if item.offline {
+                HStack(spacing: 4) {
+                    Image(systemName: "wifi.slash")
+                    Text("Offline")
+                    if let last = fleet.updated[item.mac.id] { Text("· \(last, style: .relative) ago") }
+                }.font(.caption).foregroundStyle(.secondary)
+            } else if let job = item.job, !job.live && !item.isAgent {
+                Text(job.phase == "unknown" ? "Session only" : "Cached job").font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.vertical, 8).contentShape(Rectangle())
     }
@@ -77,8 +97,8 @@ struct Inspector: View {
                     Spacer()
                     Text(item.mac.link)
                 }.foregroundStyle(.secondary).lineLimit(1)
-                if let message = fleet.errors[item.mac.id] {
-                    Label(message, systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
+                if item.offline {
+                    Label(fleet.errors[item.mac.id] ?? "Waiting for a fresh reading.", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
                     if let date = fleet.updated[item.mac.id] { Text("Last reading \(date, style: .relative) ago") }
                 }
                 Text(item.heading).font(.title.bold()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -115,7 +135,10 @@ struct Inspector: View {
                         Text("\(agent.name == agent.workspace && !item.isAgent ? agent.kind : agent.workspace)  ·  \(agent.id)").font(.caption.monospaced()).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Status(value: agent.status)
+                    Status(value: item.offline ? "Last seen · \(agent.status)" : agent.status)
+                }
+                if let since = agent.observedSince, !item.offline {
+                    Text("Observed \(agent.status) for \(since, style: .relative)").font(.caption).foregroundStyle(.secondary)
                 }
                 Divider()
                 HStack {
@@ -140,7 +163,7 @@ struct Inspector: View {
     @ViewBuilder private func details(_ job: Job) -> some View {
         HStack(spacing: 14) {
             Status(value: job.phaseName)
-            if let round = job.round { Text("Round \(round)").foregroundStyle(.secondary) }
+            if let round = job.roundLabel { Text(round).foregroundStyle(.secondary) }
             Spacer()
             if let value = job.issueURL, let url = URL(string: value), url.scheme == "https", url.host == "linear.app" {
                 Link(job.issue, destination: url)
@@ -158,6 +181,18 @@ struct Inspector: View {
         if !job.hold.isEmpty {
             Label(job.hold, systemImage: "hand.raised.fill").foregroundStyle(.orange).textSelection(.enabled)
         }
+        if !item.isAgent && !job.finished {
+            JobActivity(item: item, job: job)
+        }
+        if let waits = job.dependencies, !waits.isEmpty {
+            Dependencies(host: item.mac, waits: waits)
+        }
+        if let checks = job.checks, !checks.isEmpty {
+            ChecksView(checks: checks, more: job.moreChecks ?? 0)
+        }
+        if item.mac.source != "offline" && job.phase != "unknown" {
+            ReviewsView(host: item.mac.id, job: job.id, offline: item.offline)
+        }
         Divider()
         VStack(spacing: 12) {
             LabeledContent("Job") { Text(job.id).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
@@ -165,7 +200,10 @@ struct Inspector: View {
             if !job.lease.isEmpty { LabeledContent("Lease", value: job.lease.capitalized) }
             if !job.ci.isEmpty { LabeledContent("PR checks") { Status(value: job.ci) } }
             if let record = job.record, item.agent == nil { LabeledContent("Recorded agent", value: record) }
-            LabeledContent("Job source", value: fleet.errors[item.mac.id] == nil ? jobSource(job) : "Last reading")
+            LabeledContent("Job source", value: item.offline ? "Last reading" : jobSource(job))
+            if let age = job.cacheAge {
+                LabeledContent("Local cache age", value: elapsed(age))
+            }
             if !item.otherCopies.isEmpty {
                 LabeledContent("Other copies", value: item.otherCopies.joined(separator: ", "))
                     .help("Select a Mac in the filter to inspect its own copy of this job.")

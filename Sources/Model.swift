@@ -8,8 +8,12 @@ struct Job: Decodable, Identifiable {
     let drift: Bool?
     let identity: String?
     let updatedAt: Int?
+    var maxRounds, age, cacheAge, heartbeat, moreChecks: Int?
+    var leaseHost, escalation: String?
+    var dependencies: [JobDependency]?
+    var checks: [CheckRun]?
     var finished: Bool { ["closed", "merged", "abandoned"].contains(phase) }
-    var needsHelp: Bool { !finished && (["blocked", "escalated"].contains(phase) || !hold.isEmpty || ci == "fail" || lease == "stale" || drift == true) }
+    var needsHelp: Bool { !finished && !reasons.isEmpty }
     var heading: String { title.isEmpty ? id : title }
     var phaseName: String { phase == "pr-open" ? "PR open" : phase.capitalized }
 
@@ -23,6 +27,7 @@ struct Agent: Decodable, Identifiable {
     let id, name, kind, status, workspace, proof: String
     let job: String?
     let focused: Bool
+    var observedSince: Date?
     var heading: String { name.isEmpty ? "\(kind) · \(id)" : name }
 }
 
@@ -32,7 +37,7 @@ struct Mac: Decodable, Identifiable {
     let ram: Int64
     let free: Int?
     let jobs: [Job]
-    let agents: [Agent]
+    var agents: [Agent]
     let projects: [String]
     let herdrError: String?
     let recordError: Bool
@@ -76,13 +81,15 @@ struct Item: Identifiable {
     let isAgent: Bool
     let separateAlert: Bool
     let otherCopies: [String]
+    var offline = false
+    var otherWorkers: [String] = []
     var id: String { mac.id + (isAgent ? "/agent/" + (agent?.id ?? "") : "/job/" + (job?.id ?? "")) }
     var attention: Bool { job?.needsHelp == true || agent?.status == "blocked" }
     var heading: String { isAgent ? agent?.heading ?? "" : job?.heading ?? "" }
     var search: String {
         [mac.name, job?.title, job?.id, job?.repo, job?.issue, job?.phase,
          job?.pr.map { "#\($0)" }, agent?.kind, agent?.name, agent?.workspace, agent?.status]
-            .compactMap { $0 }.joined(separator: " ")
+            .compactMap { $0 }.joined(separator: " ") + " " + searchDetails
     }
 
     func belongs(to section: SectionID) -> Bool {
@@ -101,6 +108,24 @@ struct Item: Identifiable {
     }
 
     static func combined(_ macs: [Mac], disconnected: Set<String> = []) -> [Item] {
+        let rows = reconciled(macs, disconnected: disconnected)
+        return rows.map { row in
+            var item = row
+            item.offline = disconnected.contains(item.mac.id)
+            // The selected Factory record and the working Herdr pane may live on different Macs.
+            if !item.isAgent, let job = item.job, let identity = job.identity, !item.otherCopies.isEmpty {
+                item.otherWorkers = macs.compactMap { peer in
+                    guard peer.id != item.mac.id, item.otherCopies.contains(peer.name), !disconnected.contains(peer.id),
+                          peer.herdrError == nil, peer.jobs.contains(where: { $0.identity == identity && $0.id == job.id }),
+                          peer.agents.contains(where: { $0.job == job.id && $0.status == "working" }) else { return nil }
+                    return peer.id
+                }
+            }
+            return item
+        }
+    }
+
+    private static func reconciled(_ macs: [Mac], disconnected: Set<String>) -> [Item] {
         guard macs.count > 1 else { return macs.flatMap(all) }
         // The probe hashes the complete job identity. Never group by a label,
         // ticket, or repo alone. Recompute from snapshots on every refresh.
@@ -165,11 +190,13 @@ struct Failure: LocalizedError {
 }
 
 enum Action: Sendable {
-    case snapshot, hardware, focus(String), start(String, String, String)
+    case snapshot, hardware, history(String), decision(String, String), focus(String), start(String, String, String)
     var arguments: [String] {
         switch self {
         case .snapshot: ["snapshot"]
         case .hardware: ["hardware"]
+        case .history(let job): ["history", job]
+        case .decision(let job, let kind): ["decision", job, kind]
         case .focus(let proof): ["focus", proof]
         case .start(let kind, let repo, let nonce): ["start", kind, repo, nonce]
         }
@@ -186,7 +213,15 @@ struct Probe {
     static func run(_ action: Action, on target: String, script: URL) throws -> Data {
         let task = Process()
         let args = action.arguments
-        guard args.allSatisfy({ $0.wholeMatch(of: /[a-z0-9_][a-z0-9_-]{0,63}/) != nil }) else {
+        let validArguments: Bool
+        switch action {
+        case .history(let id), .decision(let id, _):
+            validArguments = id.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,79}/) != nil
+                && (args.count == 2 || ["defect", "policy"].contains(args[2]))
+        default:
+            validArguments = args.allSatisfy { $0.wholeMatch(of: /[a-z0-9_][a-z0-9_-]{0,63}/) != nil }
+        }
+        guard validArguments else {
             throw Failure("Invalid action.")
         }
         if target.isEmpty {
