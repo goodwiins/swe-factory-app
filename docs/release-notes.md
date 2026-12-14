@@ -8,6 +8,8 @@ Requires macOS 14 or later and Apple's Command Line Tools for the Python reader.
 
 ## Updates
 
-Choose **SWE Factory → Check for Updates…**. Sparkle can also notify you when an update is ready. It verifies the signed feed and disk image before installing an update you accept.
+Starting in 0.2.2, automatic updates are on by default. While SWE Factory is open, Sparkle checks daily, verifies the signed feed and download, and prepares the update in the background. Quit the app normally to finish installing a ready update. macOS may ask for permission.
+
+Choose **SWE Factory → Check for Updates…** to update sooner. Turn off **SWE Factory → Install Updates Automatically** to review each update before installing it. This setting is saved separately on each Mac.
 
 **Upgrading from 0.2.0** requires a one-time manual install. That version could not start Sparkle. Quit the app and replace it in its current folder using the download above. The same steps work for older builds without the update menu. Starting in 0.2.1, Sparkle verifies the download before extracting it and can check for updates normally.

@@ -11,7 +11,9 @@ Thunderbolt networking, Ethernet or Wi-Fi.
 
 1. Open the downloaded disk image on a Mac with macOS 14 or later. Drag **SWE Factory** to **Applications**, then eject the disk image.
 2. Press **⌘ Space**, type **SWE Factory**, and press **Return**. The reader uses Apple's system Python. If Command Line Tools are missing, run `xcode-select --install` once.
-3. For updates, choose **SWE Factory → Check for Updates…**. The app also checks for new releases in the background. Sparkle verifies the signed feed and disk image and asks before installing.
+3. Automatic updates are on by default. While the app is open, Sparkle checks daily and downloads verified releases in the background. Quit SWE Factory normally to finish installing a ready update. macOS may ask for permission.
+
+Use **SWE Factory → Check for Updates…** to update sooner. Turn off **SWE Factory → Install Updates Automatically** on either Mac to review updates before installing. Each Mac remembers its own choice.
 
 The first download is ad hoc signed and has no Apple notarization. Review [Apple's first-open guidance](https://support.apple.com/en-us/102445) if macOS asks for confirmation.
 

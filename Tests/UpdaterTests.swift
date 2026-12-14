@@ -6,8 +6,11 @@ import Sparkle
 guard let app = Bundle(path: CommandLine.arguments[1]) else {
     fatalError("Missing application bundle")
 }
-for key in ["SURequireSignedFeed", "SURequireFeedBundleIdentifier"] {
-    precondition(app.infoDictionary?[key] as? Bool == true, "Missing required setting \(key)")
+for key in ["SURequireSignedFeed", "SURequireFeedBundleIdentifier", "SUEnableAutomaticChecks", "SUAutomaticallyUpdate"] {
+    guard app.infoDictionary?[key] as? Bool == true else {
+        print("Missing required setting \(key)")
+        exit(1)
+    }
 }
 let driver = SPUStandardUserDriver(hostBundle: app, delegate: nil)
 let updater = SPUUpdater(hostBundle: app, applicationBundle: app, userDriver: driver, delegate: nil)

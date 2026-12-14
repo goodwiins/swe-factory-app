@@ -143,10 +143,25 @@ private struct UpdateMenu: View {
     let controller: SPUStandardUpdaterController
     private typealias MenuState<Value> = SwiftUI.State<Value>
     @MenuState private var available = false
+    @MenuState private var automatic = false
 
     var body: some View {
         Button("Check for Updates…") { controller.checkForUpdates(nil) }
             .disabled(!available)
             .onReceive(controller.updater.publisher(for: \.canCheckForUpdates)) { available = $0 }
+        Toggle("Install Updates Automatically", isOn: Binding(
+            get: { automatic },
+            set: { enabled in
+                let updater = controller.updater
+                if enabled && !updater.automaticallyChecksForUpdates {
+                    updater.automaticallyChecksForUpdates = true
+                }
+                updater.automaticallyDownloadsUpdates = enabled
+            }
+        ))
+        .onReceive(controller.updater.publisher(for: \.automaticallyChecksForUpdates)
+            .combineLatest(controller.updater.publisher(for: \.automaticallyDownloadsUpdates))) {
+                automatic = $0 && $1
+            }
     }
 }
