@@ -10,6 +10,10 @@ trap '/usr/bin/python3 -ISB -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "
 codesign --verify --deep --strict "$app"
 cmp Info.plist "$app/Contents/Info.plist"
 cmp Sources/probe.py "$app/Contents/Resources/probe.py"
+frameworks="$PWD/$app/Contents/Frameworks"
+xcrun swiftc -swift-version 6 -F "$frameworks" -framework Sparkle -Xlinker -rpath -Xlinker "$frameworks" \
+    Tests/UpdaterTests.swift -o .build/updater-tests
+.build/updater-tests "$PWD/$app"
 ditto "$app" "$stage/SWE Factory.app"
 ln -s /Applications "$stage/Applications"
 hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname "SWE Factory" -srcfolder "$stage" "$out/$image"

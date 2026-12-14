@@ -13,7 +13,9 @@ Thunderbolt networking, Ethernet or Wi-Fi.
 2. Press **⌘ Space**, type **SWE Factory**, and press **Return**. The reader uses Apple's system Python. If Command Line Tools are missing, run `xcode-select --install` once.
 3. For updates, choose **SWE Factory → Check for Updates…**. The app also checks for new releases in the background. Sparkle verifies the signed feed and disk image and asks before installing.
 
-The first download is ad hoc signed and has no Apple notarization. Review [Apple's first-open guidance](https://support.apple.com/en-us/102445) if macOS asks for confirmation. If you already have a build without the update menu, quit it and replace it in its original folder once.
+The first download is ad hoc signed and has no Apple notarization. Review [Apple's first-open guidance](https://support.apple.com/en-us/102445) if macOS asks for confirmation.
+
+**On 0.2.0 or an older build?** Quit SWE Factory and replace it in its original folder once using the download above. Version 0.2.0 had an updater startup error. In-app checks work starting with 0.2.1.
 
 You can install and update from GitHub away from your desk. Monitoring another Mac still requires a trusted SSH route to it, such as a private network connection when the cable is disconnected.
 

@@ -10,4 +10,4 @@ Requires macOS 14 or later and Apple's Command Line Tools for the Python reader.
 
 Choose **SWE Factory → Check for Updates…**. Sparkle can also notify you when an update is ready. It verifies the signed feed and disk image before installing an update you accept.
 
-Existing source builds without the update menu need this first manual install. Replace your existing copy in its current folder to avoid duplicate apps.
+**Upgrading from 0.2.0** requires a one-time manual install. That version could not start Sparkle. Quit the app and replace it in its current folder using the download above. The same steps work for older builds without the update menu. Starting in 0.2.1, Sparkle verifies the download before extracting it and can check for updates normally.
