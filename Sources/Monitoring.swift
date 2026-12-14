@@ -48,9 +48,13 @@ struct PollSchedule {
         return true
     }
 
-    mutating func remove(_ id: String) {
+    mutating func invalidate(_ id: String) {
         pending[id] = nil
         next[id] = nil
+    }
+
+    mutating func remove(_ id: String) {
+        invalidate(id)
         failures[id] = nil
     }
 

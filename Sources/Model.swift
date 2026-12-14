@@ -219,13 +219,36 @@ struct Failure: LocalizedError {
     init(_ text: String) { errorDescription = text }
 }
 
+struct PendingLaunch {
+    let target: String
+    let runtime: String
+    let project: String
+
+    private var key: String { "pending.\(target).\(runtime).\(project)" }
+
+    func begin(in defaults: UserDefaults = .standard) -> String {
+        if let pending = defaults.string(forKey: key) { return pending }
+        let nonce = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
+        defaults.set(nonce, forKey: key)
+        return nonce
+    }
+
+    func finish(_ nonce: String, reply: [String: String], in defaults: UserDefaults = .standard) {
+        guard reply["error"] == nil, reply["confirmedLaunch"] == nonce,
+              defaults.string(forKey: key) == nonce else { return }
+        defaults.removeObject(forKey: key)
+    }
+}
+
 enum Action: Sendable {
-    case snapshot, hardware, history(String), decision(String, String), focus(String)
+    case snapshot, hardware, history(String), decision(String, String)
+    case focus(host: String, pane: String, proof: String)
     case start(String, String, String, host: String, initial: String)
     case control(String, host: String, pane: String, proof: String, state: String, sequence: UInt64?, value: String)
 
     var input: [String]? {
         switch self {
+        case .focus(let host, let pane, let proof): ["focus", host, pane, proof]
         case .start(let kind, let repo, let nonce, let host, let initial): ["start", kind, repo, nonce, host, initial]
         case .control(let action, let host, let pane, let proof, let state, let sequence, let value):
             [action, host, pane, proof, state, sequence.map(String.init) ?? "", value]
@@ -239,8 +262,7 @@ enum Action: Sendable {
         case .hardware: ["hardware"]
         case .history(let job): ["history", job]
         case .decision(let job, let kind): ["decision", job, kind]
-        case .focus(let proof): ["focus", proof]
-        case .start, .control: ["input"]
+        case .focus, .start, .control: ["input"]
         }
     }
 }
@@ -284,7 +306,7 @@ struct Probe {
         let validArguments: Bool
         switch action {
         case .history(let id), .decision(let id, _):
-            validArguments = id.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,79}/) != nil
+            validArguments = id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]{0,120}/) != nil
                 && (args.count == 2 || ["defect", "policy"].contains(args[2]))
         default:
             validArguments = args.allSatisfy { $0.wholeMatch(of: /[a-z0-9_][a-z0-9_-]{0,63}/) != nil }

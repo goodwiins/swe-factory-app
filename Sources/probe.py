@@ -19,7 +19,7 @@ import unicodedata
 ROOT = Path.home() / ".claude/factory"
 HERDR = next((str(p) for p in (Path.home() / ".local/bin/herdr", Path("/opt/homebrew/bin/herdr"),
                                 Path("/usr/local/bin/herdr")) if os.access(p, os.X_OK)), None)
-JOB = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,79}")
+JOB = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
 PANE = re.compile(r"w[A-Za-z0-9]{1,20}:p[A-Za-z0-9]{1,20}")
 TERMINAL = re.compile(r"term_[0-9a-f]{1,48}")
 PROBE_VERSION = 1
@@ -351,13 +351,17 @@ def inventory(records, *, for_control=False):
                                                  for other in raw) == 1),
                            **activity_fields(a, state)))
         if for_control:
-            agents[-1].update(terminal=terminal, generation=agent_generation(a))
+            agents[-1].update(terminal=terminal, identity=agent_identity(a), turn=agent_turn(a))
     return agents
 
 
-def agent_generation(agent):
-    return [agent.get(key) for key in ("pane_id", "workspace_id", "terminal_id", "agent_session",
-                                       "name", "agent", "agent_status", "state_change_seq", "launch_pending")]
+def agent_identity(agent):
+    return tuple(agent.get(key) for key in ("pane_id", "workspace_id", "terminal_id", "agent_session",
+                                            "name", "agent"))
+
+
+def agent_turn(agent):
+    return agent.get("agent_status"), agent.get("state_change_seq"), agent.get("launch_pending")
 
 
 def projects():
@@ -419,19 +423,15 @@ def snapshot():
                 projects=sorted(projects()), herdrError=error, recordError=record_error)
 
 
-def focus(proof):
-    records, _ = sessions()
-    matches = [a for a in inventory(records) if a["proof"] == proof]
-    if len(matches) != 1:
-        raise RuntimeError("Agent changed. Refresh and select it again.")
-    pane = matches[0]["id"]
-    agent = herdr("agent", "focus", pane).get("agent")
-    if not isinstance(agent, dict) or agent.get("pane_id") != pane:
-        raise RuntimeError("Herdr did not confirm focus.")
+def focus(host, pane, proof):
+    agent = selected_agent(host, pane, proof, for_focus=True)
+    reply = herdr("agent", "focus", pane).get("agent")
+    if not isinstance(reply, dict) or agent_identity(reply) != agent["identity"]:
+        raise RuntimeError("Focus unconfirmed. The agent may have changed. Check Herdr before retrying.")
     return {"message": "Focused " + pane + " in Herdr."}
 
 
-def selected_agent(host, pane, proof):
+def selected_agent(host, pane, proof, *, for_focus=False):
     if not host or host != hostname():
         raise RuntimeError("The target Mac changed. Refresh before trying again.")
     records, record_error = sessions()
@@ -442,12 +442,17 @@ def selected_agent(host, pane, proof):
     if len(matches) != 1:
         raise RuntimeError("Agent changed. Refresh and select it again.")
     agent = matches[0]
-    if not agent["controlReady"]:
-        raise RuntimeError("Only independent agents with a stable terminal can be controlled here.")
-    if agent["launchPending"] or agent["status"] not in ("idle", "done", "working"):
-        raise RuntimeError("Agent is blocked or not ready for input.")
+    if for_focus:
+        if not isinstance(agent["terminal"], str) or not TERMINAL.fullmatch(agent["terminal"]):
+            raise RuntimeError("Herdr did not identify a stable terminal.")
+    else:
+        if not agent["controlReady"]:
+            raise RuntimeError("Only independent agents with a stable terminal can be controlled here.")
+        if agent["launchPending"] or agent["status"] not in ("idle", "done", "working"):
+            raise RuntimeError("Agent is blocked or not ready for input.")
     current = herdr("agent", "get", pane).get("agent")
-    if not isinstance(current, dict) or agent_generation(current) != agent["generation"]:
+    if (not isinstance(current, dict) or agent_identity(current) != agent["identity"]
+            or (not for_focus and agent_turn(current) != agent["turn"])):
         raise RuntimeError("Agent or turn changed during verification. Select it again.")
     if sessions() != (records, False):
         raise RuntimeError("Factory ownership changed. Refresh before trying again.")
@@ -509,10 +514,17 @@ def start(kind, project, nonce, *, host=None, initial=""):
     spaces = herdr("workspace", "list").get("workspaces")
     if not isinstance(agents, list) or not isinstance(spaces, list):
         raise RuntimeError("Could not check for a previous launch.")
-    if any(isinstance(a, dict) and a.get("name") == name for a in agents):
-        return {"message": name + " already running. No duplicate started."}
-    if any(isinstance(w, dict) and w.get("label") == name for w in spaces):
-        return {"message": "Workspace " + name + " exists. Check it in Herdr. No new workspace created."}
+    previous = [agent for agent in objects(agents) if agent.get("name") == name]
+    workspaces = [space for space in objects(spaces) if space.get("label") == name]
+    if previous or workspaces:
+        if (len(previous) == len(workspaces) == 1 and previous[0].get("agent") == kind
+                and previous[0].get("workspace_id")
+                and previous[0]["workspace_id"] == workspaces[0].get("workspace_id")
+                and not previous[0].get("launch_pending")):
+            return {"confirmedLaunch": nonce,
+                    "message": name + " already running. No duplicate started. No task sent on retry."}
+        return {"error": "Unconfirmed launch " + name + " still exists. Check the agent and workspace "
+                         "in Herdr before retrying. No workspace created or task sent."}
     try:
         created = herdr("workspace", "create", "--label", name, "--cwd", cwd, "--no-focus")
         root_pane = created.get("root_pane")
@@ -537,9 +549,10 @@ def start(kind, project, nonce, *, host=None, initial=""):
             control("prompt", host, pane, selected["proof"], selected["status"],
                     str(selected["changeSequence"] or ""), initial)
         except RuntimeError:
-            return {"message": "Started " + name + ". Initial task unconfirmed; check Herdr before sending again."}
-        return {"message": "Started " + name + " and sent its initial task."}
-    return {"message": "Started " + name + " in Herdr."}
+            return {"confirmedLaunch": nonce,
+                    "message": "Started " + name + ". Initial task unconfirmed; check Herdr before sending again."}
+        return {"confirmedLaunch": nonce, "message": "Started " + name + " and sent its initial task."}
+    return {"confirmedLaunch": nonce, "message": "Started " + name + " in Herdr."}
 
 
 def input_action():
@@ -551,6 +564,8 @@ def input_action():
             arg.encode("utf-8")
     except (ValueError, RecursionError):
         raise RuntimeError("Invalid action payload.") from None
+    if len(args) == 4 and args[0] == "focus":
+        return focus(*args[1:])
     if len(args) == 6 and args[0] == "start":
         return start(*args[1:4], host=args[4], initial=args[5])
     if len(args) == 7 and args[0] in ("prompt", "interrupt", "rename"):
@@ -569,8 +584,6 @@ def main(args):
         return decision(*args[1:])
     if args == ["hardware"]:
         return hardware()
-    if len(args) == 2 and args[0] == "focus":
-        return focus(args[1])
     if len(args) == 4 and args[0] == "start":
         return start(*args[1:])
     raise RuntimeError("Unknown action.")

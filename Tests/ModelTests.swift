@@ -2,6 +2,25 @@ import Foundation
 
 @main
 struct ModelTests {
+    static func launchRecovery() {
+        let suite = "test.launch." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let launch = PendingLaunch(target: "sample", runtime: "codex", project: "demo")
+        let first = launch.begin(in: defaults)
+        precondition(first.count == 12)
+        for reply in [["error": "Unconfirmed"], ["message": "Workspace exists"],
+                      ["confirmedLaunch": "different"], ["confirmedLaunch": first, "error": "Conflict"]] {
+            launch.finish(first, reply: reply, in: defaults)
+            precondition(launch.begin(in: defaults) == first)
+        }
+        launch.finish(first, reply: ["confirmedLaunch": first], in: defaults)
+        let second = launch.begin(in: defaults)
+        precondition(second != first)
+        launch.finish(first, reply: ["confirmedLaunch": first], in: defaults)
+        precondition(launch.begin(in: defaults) == second)
+    }
+
     static func reconciliation() {
         func job(_ n: Int, _ phase: String, live: Bool = false, repo: String = "",
                  key: String? = "copy", time: Int? = 10) -> Job {
@@ -128,6 +147,12 @@ struct ModelTests {
         let received = try JSONDecoder().decode([String].self, from: inputReply)
         precondition(received == launch.input)
         let proof = String(repeating: "a", count: 64)
+        launchRecovery()
+        let focus = Action.focus(host: "Sample's Mac", pane: "wA:p1", proof: proof)
+        precondition(focus.arguments == ["input"])
+        let focusData = try Probe.run(focus, on: "", script: probe)
+        let focusRequest = try JSONDecoder().decode([String].self, from: focusData)
+        precondition(focusRequest == ["focus", "Sample's Mac", "wA:p1", proof])
         let rename = Action.control("rename", host: "Sample", pane: "wA:p1", proof: proof,
                                     state: "idle", sequence: 42, value: "review")
         precondition(rename.arguments == ["input"] && rename.input?.suffix(3) == ["idle", "42", "review"])
@@ -137,7 +162,12 @@ struct ModelTests {
         precondition(remoteAttach.executable == "/usr/bin/ssh" && remoteAttach.args.contains("-tt") && remoteAttach.args.contains("StrictHostKeyChecking=yes"))
         precondition(remoteAttach.args.suffix(4) == ["attach", "'Sample'\\''s Mac'", "wA:p1", proof])
         precondition((try? Probe.attachment(on: "work-laptop", host: "Sample", pane: "wA:p1; exit", proof: proof, script: probe)) == nil)
-        for bad in [Action.history("../bad"), .decision("2026-12-14-ok", "not allowed")] {
+        for job in ["A", "GOO-1234", "demo_1.2", String(repeating: "x", count: 121)] {
+            _ = try Probe.run(.history(job), on: "", script: probe)
+            _ = try Probe.run(.decision(job, "policy"), on: "", script: probe)
+        }
+        for bad in [Action.history("../bad"), .history("-bad"), .history(String(repeating: "x", count: 122)),
+                    .decision("job/other", "policy"), .decision("2026-12-14-ok", "not allowed")] {
             let rejected = try? Probe.run(bad, on: "", script: probe)
             precondition(rejected == nil)
         }

@@ -6,6 +6,7 @@ struct MonitoringTests {
 
     static func main() {
         retries()
+        refreshAfterAction()
         controlTargets()
         activity()
         mirroredAlerts()
@@ -38,6 +39,21 @@ struct MonitoringTests {
         mac.agents = [agent]
         mac.probeVersion = 2
         precondition(!current(true) && !current(false))
+    }
+
+    static func refreshAfterAction() {
+        for oldSuccess in [true, false] {
+            var schedule = PollSchedule()
+            let before = schedule.begin("mini", now: now, force: false)!
+            let local = schedule.begin("", now: now, force: false)!
+            schedule.invalidate("mini")
+            let after = schedule.begin("mini", now: now.addingTimeInterval(1), force: true)!
+            precondition(!schedule.finish("mini", ticket: before, success: oldSuccess, now: now.addingTimeInterval(2)))
+            precondition(schedule.loading == ["mini", ""])
+            precondition(schedule.finish("mini", ticket: after, success: true, now: now.addingTimeInterval(3)))
+            precondition(schedule.finish("", ticket: local, success: true, now: now.addingTimeInterval(4)))
+            precondition(schedule.loading.isEmpty)
+        }
     }
 
     static func retries() {
