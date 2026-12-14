@@ -126,9 +126,17 @@ Focus switches to the verified pane on its own Mac. The confirmation names the p
 
 ### New Agent
 
-Press **⌘N** to pick the destination, runtime and folder. **Start Agent** creates a separate Herdr workspace without sending a prompt or claiming a Factory job.
+Press **⌘N** to pick the destination, runtime and folder. Add an optional initial task. **Start Agent** creates a separate Herdr workspace without claiming a Factory job.
 
-[![Codex selected in the New Herdr agent sheet for the MacBook Pro home directory](new-agent.png)](new-agent.png)
+[![New Herdr agent sheet with the optional initial task field](new-agent.png)](new-agent.png)
+
+## Embedded terminal
+
+**Open Terminal** is an explicit attachment to an independent agent on the selected Mac. The header names the SSH destination and pane; **Detach and Close** leaves the agent running.
+
+[![Embedded terminal showing a synthetic Codex review on a sample Mac](terminal.png)](terminal.png)
+
+Regenerate these two sample captures locally with `bash Tools/capture-gallery.sh` (requires screen recording permission). The gallery build has no live probe, Herdr target, notifications or updater.
 
 ### Shared repository warning
 

@@ -1,0 +1,28 @@
+# Agent controls handoff
+
+Local work on `codex/agent-controls`, based on `bf3bf1a` (0.4.0 build 6). No version or release metadata changes.
+
+- `./test.sh` runs probe, release, Swift model, monitoring and SwiftTerm checks. The installed Herdr 0.9.1 CLI used a temporary fake API socket. The CLI test skips when this version is absent.
+- Fifty synthetic changes between list and dispatch covered identity, state, sequence, launch and Factory ownership. All were rejected before an action or attach. These are deterministic changes in a test double, separate from real simultaneous-client trials.
+- `/usr/bin/python3 -ISB Tests/pty_check.py --swift --ssh` runs the same SwiftTerm session class used by the app. A real OpenSSH client connects to a disposable loopback server with temporary keys and a synthetic Herdr. Each of twenty fresh sessions checks its own input identifier, 100 KiB via SwiftTerm's paste API and a 101 × 37 resize before the test cuts the connection. The test also rejects input before verification and attempts to reopen the closed session.
+- Canary tests check captured stdout and stderr, test-directory files, displayed session status and the normal snapshot. The terminal delegate discards notification, title, link and clipboard requests. The tests do not inspect the system notification database, macOS unified logs, or the agent's own storage.
+- The release verification tool accepts a synthetic Ed25519-signed feed and image and rejects same-length modifications to either. The test uses an ephemeral key. A live Sparkle installation and Apple notarization remain unverified.
+- `./build.sh` and `./Tools/package.sh`: pinned SwiftTerm license, ad-hoc app signature, Sparkle framework and startup check, and local DMG verification. No update-feed signing, notarization, or release was performed.
+- `bash Tools/capture-gallery.sh`: native terminal and launch-sheet captures from compiled-in sample data. The temporary gallery app uses a separate bundle ID and cannot call the live reader.
+
+## Reader compatibility
+
+Snapshot version 1 advertises `agentControls` and `terminalV1` when Herdr inventory and Factory ownership checks succeed. A missing Factory installation is supported. Unknown or absent versions leave the inventory readable and disable the new controls. These flags describe the bundled reader. They do not negotiate a private engine API or guarantee that a particular terminal will accept a client.
+
+The target checks the host, workspace, pane, terminal, session, ownership and current state. A final `herdr agent get` and record read narrow the interval between inventory and action. Herdr 0.9.1 provides no atomic compare-and-send for these commands. The attachment uses the stable terminal ID without takeover. The view waits for a proof-bound reader marker and subsequent client output before enabling input. The marker confirms reader verification only. Herdr decides who owns input.
+
+## Remaining release checks
+
+Use disposable runtimes on both Macs. Keep the release pending until these checks have evidence.
+
+1. Run 50 simultaneous-client trials with a second Herdr viewer, including changing turns and replacing the selected agent. Require zero misdirected input or unintended takeover.
+2. Exercise keyboard input and a 100 KiB paste through the macOS UI on each host. Verify the receiving bytes and that a blocked job never receives a management action.
+3. Interrupt the actual network connection twenty times, including while input is pending. Confirm the process survives and that reconnect requires a fresh user action with no duplicate input.
+4. Confirm sleep, window close and offline transitions detach. Verify canaries are absent from actual notifications, app logs and persisted app data.
+
+No live agents or jobs were opened or modified. The installed app was not replaced.

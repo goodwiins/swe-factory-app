@@ -10,6 +10,7 @@ trap '/usr/bin/python3 -ISB -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "
 codesign --verify --deep --strict "$app"
 cmp Info.plist "$app/Contents/Info.plist"
 cmp Sources/probe.py "$app/Contents/Resources/probe.py"
+cmp .build/checkouts/SwiftTerm/LICENSE "$app/Contents/Resources/SwiftTerm-LICENSE.txt"
 frameworks="$PWD/$app/Contents/Frameworks"
 xcrun swiftc -swift-version 6 -F "$frameworks" -framework Sparkle -Xlinker -rpath -Xlinker "$frameworks" \
     Tests/UpdaterTests.swift -o .build/updater-tests

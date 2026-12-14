@@ -28,7 +28,7 @@ Factory installation adds jobs and job-to-agent matching.
 
 ## Screenshots
 
-[Explore all 29 screenshots](docs/screenshots/README.md) of the native app with sample data.
+[Explore the screenshot gallery](docs/screenshots/README.md) of the native app with sample data.
 
 [![Active Jobs board with working, attention, waiting and unconfirmed lanes](docs/screenshots/board.png)](docs/screenshots/README.md#kanban-board)
 
@@ -38,7 +38,14 @@ Factory installation adds jobs and job-to-agent matching.
 | **[Connect a second Mac](docs/screenshots/README.md#macs)** | **[Compare shared jobs](docs/screenshots/README.md#shared-jobs)** |
 | [![Remote memory, Thunderbolt connection and agents](docs/screenshots/macs.png)](docs/screenshots/README.md#remote-mac) | [![A merged job with a cached copy on another Mac](docs/screenshots/reconciled.png)](docs/screenshots/README.md#see-the-same-job-in-all-macs) |
 
-[Start an agent](docs/screenshots/README.md#new-agent) · [Search one Mac](docs/screenshots/README.md#search-one-mac) · [Check a connection](docs/screenshots/README.md#connection-problems)
+[Start an agent](docs/screenshots/README.md#new-agent) · [Open an embedded terminal](docs/screenshots/README.md#embedded-terminal) · [Check a connection](docs/screenshots/README.md#connection-problems)
+
+### Manage independent agents
+
+- **New Agent** creates a separate Herdr workspace on the selected Mac, without claiming a Factory job. An optional initial task is sent only after Herdr confirms the new agent and the reader verifies its identity and state.
+- Select an independent agent in **All agents** or its Mac's agent list. **Send Task** is available when idle or done; **Interrupt…** asks before sending Escape to a running turn, without killing it. **Rename…** changes only the Herdr name.
+- **Open Terminal** explicitly attaches to the selected Herdr terminal over a live PTY, locally or through a saved SSH connection. **Detach and Close** leaves the agent running. A disconnected terminal never reconnects automatically. The app doesn't record the stream or send it to notifications; the agent and Herdr retain their own normal history.
+- Factory-managed, blocked, offline, and unverified agents cannot use these controls. If a turn changes or the Mac disconnects while a task or confirmation sheet is open, close the sheet and select the agent again. Sleep detaches the terminal. After an unconfirmed action, check Herdr before trying again. The app does not resend actions or approve jobs.
 
 ## Build from source
 
@@ -160,8 +167,8 @@ activity. Select a card to return to its inspector.
   window. Herdr may mark a completed agent as seen.
 - **New Agent** (⌘N) creates a separate unfocused workspace in the chosen
   Mac's home directory or a registered repository. The corresponding runtime
-  must be installed and signed in there. No prompt, approval, worktree or
-  Factory lease is created. A repository folder is shared with any other
+  must be installed and signed in there. An initial task is optional; no
+  approval, worktree or Factory lease is created. A repository folder is shared with any other
   work in that checkout. On a lost response, the next attempt for the same
   Mac, runtime and folder checks the previous name first. Check Herdr before
   retrying. A partial launch can leave an empty workspace.
@@ -176,12 +183,17 @@ forwarding. Only add Macs you trust.
 
 ```sh
 ./test.sh
+# Optional: test a real SSH PTY with a disposable loopback sshd and fake agent.
+/usr/bin/python3 -ISB Tests/pty_check.py --swift --ssh
 # Optional read-only connection check after the tests build the Swift client.
 .build/model-tests Sources/probe.py work-laptop
 ```
 
+Build with Swift 6.2 or later. SwiftPM locks SwiftTerm; Sparkle remains a pinned framework.
 The default tests use a temporary Factory tree, a loopback HTTP fixture,
-simulated Herdr calls, and a Swift fixture for two Macs. The optional check reads hardware only. The [app plan](PLAN.md)
+a disposable Herdr API socket when Herdr 0.9.1 is present, isolated SwiftTerm PTYs, and signed update fixtures.
+The optional SSH test uses a loopback server and twenty forced disconnects. The separate hardware check reads hardware only.
+See [verification coverage](docs/agent-controls-verification.md) for the remaining hardware tests. The [app plan](PLAN.md)
 describes the architecture and follow-up work.
 
 With Herdr 0.9.1 installed, the suite also exercises its CLI against a

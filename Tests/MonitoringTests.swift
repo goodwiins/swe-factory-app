@@ -6,10 +6,38 @@ struct MonitoringTests {
 
     static func main() {
         retries()
+        controlTargets()
         activity()
         mirroredAlerts()
         triage()
         print("Per-Mac freshness, retries, activity, navigation, grouping and snoozes passed")
+    }
+
+    static func controlTargets() {
+        let agent = Agent(id: "wA:p1", name: "Review", kind: "codex", status: "working",
+                          workspace: "Sample", proof: "sample", job: nil, focused: false,
+                          controlReady: true, changeSequence: 42)
+        var mac = Mac(id: "remote", host: "Test", chip: "", link: "", source: "offline",
+                      ram: 0, free: nil, jobs: [], agents: [agent], projects: [],
+                      herdrError: nil, recordError: false)
+        let target = TerminalTarget(mac: mac, agent: agent)
+        func current(_ turn: Bool) -> Bool {
+            target.isCurrent(on: mac, offline: false, sameTurn: turn)
+        }
+        precondition(!current(true) && !current(false))
+        mac.probeVersion = 1
+        mac.capabilities = ["agentControls"]
+        precondition(current(true) && !current(false))
+        mac.capabilities?.insert("terminalV1")
+        precondition(current(true) && current(false))
+        precondition(!target.isCurrent(on: mac, offline: true, sameTurn: false))
+        mac.agents[0].changeSequence = 43
+        precondition(!current(true) && current(false))
+        mac.agents[0].controlReady = false
+        precondition(!current(false))
+        mac.agents = [agent]
+        mac.probeVersion = 2
+        precondition(!current(true) && !current(false))
     }
 
     static func retries() {

@@ -1,5 +1,10 @@
 """Synthetic data for exercising the native app without opening a real session."""
 import json
+import sys
+
+if sys.argv[1:] == ["input"]:
+    print(json.dumps(json.load(sys.stdin)))
+    sys.exit()
 
 jobs, agents = [], []
 for n, (title, phase, status) in enumerate([

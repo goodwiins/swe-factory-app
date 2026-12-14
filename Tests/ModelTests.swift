@@ -121,8 +121,22 @@ struct ModelTests {
         }
         for id in ["work-laptop", "dev@192.0.2.23", "mac.local"] { precondition(Probe.valid(id)) }
         for id in ["", "-t", "a b", "user@-host", "host;cmd", "a\nb"] { precondition(!Probe.valid(id)) }
-        let unsafe = try? Probe.run(.start("claude", "$HOME", "abc"), on: "work-laptop", script: probe)
-        precondition(unsafe == nil)
+        let task = "Don't expand $(uname);\nuse this literally."
+        let launch = Action.start("claude", "_", "0123456789ab", host: "Sample", initial: task)
+        precondition(launch.arguments == ["input"] && launch.input?.last == task)
+        let inputReply = try Probe.run(launch, on: "", script: probe)
+        let received = try JSONDecoder().decode([String].self, from: inputReply)
+        precondition(received == launch.input)
+        let proof = String(repeating: "a", count: 64)
+        let rename = Action.control("rename", host: "Sample", pane: "wA:p1", proof: proof,
+                                    state: "idle", sequence: 42, value: "review")
+        precondition(rename.arguments == ["input"] && rename.input?.suffix(3) == ["idle", "42", "review"])
+        let localAttach = try Probe.attachment(on: "", host: "Sample", pane: "wA:p1", proof: proof, script: probe)
+        precondition(localAttach.executable == "/usr/bin/python3" && localAttach.args.suffix(4) == ["attach", "Sample", "wA:p1", proof])
+        let remoteAttach = try Probe.attachment(on: "work-laptop", host: "Sample's Mac", pane: "wA:p1", proof: proof, script: probe)
+        precondition(remoteAttach.executable == "/usr/bin/ssh" && remoteAttach.args.contains("-tt") && remoteAttach.args.contains("StrictHostKeyChecking=yes"))
+        precondition(remoteAttach.args.suffix(4) == ["attach", "'Sample'\\''s Mac'", "wA:p1", proof])
+        precondition((try? Probe.attachment(on: "work-laptop", host: "Sample", pane: "wA:p1; exit", proof: proof, script: probe)) == nil)
         for bad in [Action.history("../bad"), .decision("2026-12-14-ok", "not allowed")] {
             let rejected = try? Probe.run(bad, on: "", script: probe)
             precondition(rejected == nil)

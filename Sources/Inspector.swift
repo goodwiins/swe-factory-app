@@ -1,5 +1,7 @@
 import SwiftUI
 
+private typealias InspectorState<Value> = SwiftUI.State<Value>
+
 struct FactStyle: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
@@ -105,6 +107,8 @@ struct ItemRow: View {
 
 struct Inspector: View {
     @EnvironmentObject var fleet: Fleet
+    @InspectorState private var terminal: TerminalTarget?
+    @InspectorState private var operation: AgentOperation?
     let item: Item
 
     var body: some View {
@@ -145,6 +149,8 @@ struct Inspector: View {
                 }
             }.padding(28).frame(maxWidth: 800, alignment: .leading)
         }
+        .sheet(item: $terminal) { AgentTerminal(target: $0).environmentObject(fleet) }
+        .sheet(item: $operation) { AgentOperationSheet(operation: $0).environmentObject(fleet) }
     }
 
     private func agentBlock(_ agent: Agent) -> some View {
@@ -176,8 +182,36 @@ struct Inspector: View {
                     .disabled(!fleet.available.contains(item.mac.id))
                     if agent.focused { Text("Focused").font(.caption).foregroundStyle(.secondary) }
                 }
+                if item.isAgent && agent.controlReady == true {
+                    HStack {
+                        Button("Open Terminal", systemImage: "terminal") {
+                            terminal = TerminalTarget(mac: item.mac, agent: agent)
+                        }
+                        .disabled(!item.mac.supports("terminalV1"))
+                        if ["idle", "done"].contains(agent.status) {
+                            controlButton("Send Task", "paperplane", .prompt, agent)
+                        }
+                        if agent.status == "working" {
+                            controlButton("Interrupt…", "pause.circle", .interrupt, agent)
+                        }
+                        controlButton("Rename…", "pencil", .rename, agent)
+                    }
+                    .disabled(!canControl(agent))
+                }
             }.padding(10)
         }
+    }
+
+    private func canControl(_ agent: Agent) -> Bool {
+        !item.offline && !item.mac.recordError && fleet.available.contains(item.mac.id)
+            && agent.launchPending != true && ["idle", "done", "working"].contains(agent.status)
+    }
+
+    private func controlButton(_ label: String, _ icon: String, _ kind: AgentOperation.Kind, _ agent: Agent) -> some View {
+        Button(label, systemImage: icon) {
+            operation = AgentOperation(target: TerminalTarget(mac: item.mac, agent: agent), kind: kind)
+        }
+        .disabled(!item.mac.supports("agentControls"))
     }
 
     private func jobSource(_ job: Job) -> String {

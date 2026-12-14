@@ -162,12 +162,16 @@ final class Fleet: NSObject, ObservableObject {
     private func save() { UserDefaults.standard.set(Array(targets.dropFirst()), forKey: "Macs") }
 
     private func request(_ action: Action, _ target: String) async throws -> Data {
+        #if FACTORY_GALLERY
+        throw Failure("The gallery uses only synthetic data.")
+        #else
         guard let script = Bundle.main.url(forResource: "probe", withExtension: "py") else {
             throw Failure("Missing Mac reader. Rebuild the app.")
         }
         return try await Task.detached {
             try Probe.run(action, on: target, script: script)
         }.value
+        #endif
     }
 
     func refresh(force: Bool = true, only: String? = nil) {
@@ -214,11 +218,13 @@ final class Fleet: NSObject, ObservableObject {
         }
     }
 
-    func start(_ runtime: String, project: String, on target: String) {
+    func start(_ runtime: String, project: String, initial: String, on target: String) {
+        guard let mac = machines[target], mac.supports("agentControls") else { return }
+        let host = mac.host
         let key = "pending.\(target).\(runtime).\(project)"
         let nonce = UserDefaults.standard.string(forKey: key) ?? String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
         UserDefaults.standard.set(nonce, forKey: key)
-        perform(.start(runtime, project, nonce), on: target)
+        perform(.start(runtime, project, nonce, host: host, initial: initial), on: target)
     }
 
     func perform(_ action: Action, on target: String) {
@@ -230,7 +236,7 @@ final class Fleet: NSObject, ObservableObject {
             do {
                 let result = try await request(action, target)
                 let reply = try JSONDecoder().decode([String: String].self, from: result)
-                if case .start(let kind, let repo, _) = action, reply["message"] != nil {
+                if case .start(let kind, let repo, _, _, _) = action, reply["message"] != nil {
                     UserDefaults.standard.removeObject(forKey: "pending.\(target).\(kind).\(repo)")
                 }
                 notice = (reply["message"] ?? reply["error"] ?? "No confirmation from Herdr.")
@@ -241,6 +247,7 @@ final class Fleet: NSObject, ObservableObject {
     }
 }
 
+#if !FACTORY_GALLERY
 @main
 struct FactoryApp: App {
     @StateObject private var fleet = Fleet()
@@ -285,6 +292,7 @@ struct FactoryApp: App {
         }
     }
 }
+#endif
 
 private struct UpdateMenu: View {
     let controller: SPUStandardUpdaterController

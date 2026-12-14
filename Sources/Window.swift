@@ -6,10 +6,15 @@ private typealias WindowState<Value> = SwiftUI.State<Value>
 struct FactoryWindow: View {
     @EnvironmentObject var fleet: Fleet
     @WindowState private var add = false
+    #if FACTORY_GALLERY
+    @WindowState private var launch = true
+    #else
     @WindowState private var launch = false
+    #endif
     @WindowState private var destination = ""
     @WindowState private var runtime = "codex"
     @WindowState private var project = "_"
+    @WindowState private var initial = ""
     @WindowState private var address = ""
 
     var body: some View {
@@ -223,6 +228,7 @@ struct FactoryWindow: View {
     private func begin(_ target: String) {
         destination = fleet.available.contains(target) ? target : (fleet.available.first ?? "")
         project = "_"
+        initial = ""
         launch = true
     }
 
@@ -307,7 +313,7 @@ struct FactoryWindow: View {
             Label("Add a Mac", systemImage: "laptopcomputer").font(.title2.bold())
             Text("Use an SSH alias or user@address with an existing trusted login. For Thunderbolt, choose the other Mac’s Thunderbolt IP address.")
             TextField("SSH destination", text: $address, prompt: Text("work-laptop")).textFieldStyle(.roundedBorder)
-            Text("The app reads status every 15 seconds over SSH. It starts agents only when you choose New Agent.")
+            Text("Status updates every 15 seconds over SSH. Agent controls and terminals run only when requested.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -338,7 +344,12 @@ struct FactoryWindow: View {
                 Text("Home directory").tag("_")
                 ForEach(fleet.machines[destination]?.projects ?? [], id: \.self) { Text($0).tag($0) }
             }
-            Text("Creates a separate workspace on \(fleet.label(destination)). The agent starts without a prompt or a Factory lease.")
+            TextField("Initial task (optional)", text: $initial, axis: .vertical).lineLimit(2...5)
+            if fleet.machines[destination]?.supports("agentControls") != true {
+                Text("Agent controls are unavailable. Refresh and check the Mac’s connection and Factory records.")
+                    .font(.callout).foregroundStyle(.orange)
+            }
+            Text("Creates a separate workspace on \(fleet.label(destination)) without a Factory lease.")
                 .foregroundStyle(.secondary)
             if project != "_" && fleet.machines.values.contains(where: { $0.jobs.contains { !$0.finished && $0.repo == project } }) {
                 Label("Active jobs use this repository. Check the job’s lease and worktree before editing.", systemImage: "exclamationmark.triangle")
@@ -348,11 +359,16 @@ struct FactoryWindow: View {
                 Spacer()
                 Button("Cancel") { launch = false }.keyboardShortcut(.cancelAction)
                 Button("Start Agent") {
-                    fleet.start(runtime, project: project, on: destination)
+                    fleet.start(runtime, project: project,
+                                initial: initial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : initial,
+                                on: destination)
+                    initial = ""
                     fleet.scope = destination
                     fleet.select(.agents)
                     launch = false
-                }.keyboardShortcut(.defaultAction).disabled(!fleet.available.contains(destination))
+                }.keyboardShortcut(.defaultAction)
+                    .disabled(!fleet.available.contains(destination) || initial.utf8.count > 8192
+                              || fleet.machines[destination]?.supports("agentControls") != true)
             }
         }.padding(26).frame(width: 430)
     }
