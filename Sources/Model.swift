@@ -28,6 +28,7 @@ struct Agent: Decodable, Identifiable {
     let id, name, kind, status, workspace, proof: String
     let job: String?
     let focused: Bool
+    var controlReady: Bool? = nil
     var observedSince: Date?
     var activityLabel: String?
     var changeSequence: UInt64?
@@ -196,7 +197,19 @@ struct Failure: LocalizedError {
 }
 
 enum Action: Sendable {
-    case snapshot, hardware, history(String), decision(String, String), focus(String), start(String, String, String)
+    case snapshot, hardware, history(String), decision(String, String), focus(String)
+    case start(String, String, String, host: String, initial: String)
+    case control(String, host: String, pane: String, proof: String, state: String, sequence: UInt64?, value: String)
+
+    var input: [String]? {
+        switch self {
+        case .start(let kind, let repo, let nonce, let host, let initial): ["start", kind, repo, nonce, host, initial]
+        case .control(let action, let host, let pane, let proof, let state, let sequence, let value):
+            [action, host, pane, proof, state, sequence.map(String.init) ?? "", value]
+        default: nil
+        }
+    }
+
     var arguments: [String] {
         switch self {
         case .snapshot: ["snapshot"]
@@ -204,7 +217,7 @@ enum Action: Sendable {
         case .history(let job): ["history", job]
         case .decision(let job, let kind): ["decision", job, kind]
         case .focus(let proof): ["focus", proof]
-        case .start(let kind, let repo, let nonce): ["start", kind, repo, nonce]
+        case .start, .control: ["input"]
         }
     }
 }
@@ -214,6 +227,32 @@ struct Probe {
     // or paths belong in the remote command. The destination is a separate argv.
     static func valid(_ target: String) -> Bool {
         target.count <= 150 && target.wholeMatch(of: /(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]*/) != nil
+    }
+
+    static let sshOptions = ["-S", "none", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes",
+                             "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes",
+                             "-o", "ForwardAgent=no", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
+
+    static func remoteReader(_ script: URL) throws -> [String] {
+        let encoded = try Data(contentsOf: script).base64EncodedString()
+        return ["/usr/bin/python3", "-ISB", "-c",
+                "'import base64; exec(compile(base64.b64decode(\"\(encoded)\"), \"probe.py\", \"exec\"))'"]
+    }
+
+    static func attachment(on target: String, host: String, pane: String, proof: String, script: URL) throws
+        -> (executable: String, args: [String]) {
+        guard !host.isEmpty, !host.utf8.contains(0),
+              pane.wholeMatch(of: /w[A-Za-z0-9]{1,20}:p[A-Za-z0-9]{1,20}/) != nil,
+              proof.wholeMatch(of: /[a-f0-9]{64}/) != nil else { throw Failure("Invalid terminal target.") }
+        let args = ["attach", host, pane, proof]
+        if target.isEmpty {
+            return ("/usr/bin/python3", ["-ISB", script.path] + args)
+        }
+        guard valid(target) else { throw Failure("Invalid saved SSH destination.") }
+        let quotedHost = "'" + host.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return ("/usr/bin/ssh", ["-tt", "-e", "none", "-a", "-x", "-o", "PermitLocalCommand=no"]
+                + sshOptions + ["--", target]
+                + (try remoteReader(script)) + ["attach", quotedHost, pane, proof])
     }
 
     static func run(_ action: Action, on target: String, script: URL) throws -> Data {
@@ -237,19 +276,30 @@ struct Probe {
         } else {
             guard valid(target) else { throw Failure("Enter an SSH alias or user@address.") }
             task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            task.arguments = ["-T", "-S", "none", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes",
-                              "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes",
-                              "-o", "ForwardAgent=no", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
-                              "--", target, "/usr/bin/python3", "-ISB", "-"] + args
-            task.standardInput = try FileHandle(forReadingFrom: script)
+            let reader = try action.input == nil ? ["/usr/bin/python3", "-ISB", "-"] : remoteReader(script)
+            task.arguments = ["-T"] + sshOptions + ["--", target] + reader + args
+            if action.input == nil { task.standardInput = try FileHandle(forReadingFrom: script) }
+        }
+        let inputPipe = Pipe()
+        let input = try action.input.map { try JSONEncoder().encode($0) }
+        if let input {
+            guard input.count <= 65536 else { throw Failure("Action payload is too large.") }
+            guard fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+                throw Failure("Could not open a safe input pipe.")
+            }
+            task.standardInput = inputPipe
         }
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
         try task.run()
         let deadline = DispatchWorkItem { if task.isRunning { task.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + (args[0] == "start" ? 55 : 25), execute: deadline)
+        DispatchQueue.global().asyncAfter(deadline: .now() + (action.input?.first == "start" ? 80 : 25), execute: deadline)
         defer { deadline.cancel() }
+        if let input {
+            defer { try? inputPipe.fileHandleForWriting.close() }
+            try inputPipe.fileHandleForWriting.write(contentsOf: input)
+        }
         var output = Data()
         while let part = try pipe.fileHandleForReading.read(upToCount: 65536), !part.isEmpty {
             guard output.count + part.count <= 8 * 1024 * 1024 else {

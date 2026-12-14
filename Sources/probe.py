@@ -21,6 +21,7 @@ HERDR = next((str(p) for p in (Path.home() / ".local/bin/herdr", Path("/opt/home
                                 Path("/usr/local/bin/herdr")) if os.access(p, os.X_OK)), None)
 JOB = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,79}")
 PANE = re.compile(r"w[A-Za-z0-9]{1,20}:p[A-Za-z0-9]{1,20}")
+TERMINAL = re.compile(r"term_[0-9a-f]{1,48}")
 REPO = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 CAP = 2 * 1024 * 1024
 
@@ -76,6 +77,10 @@ def metric(*args):
         return ""
 
 
+def hostname():
+    return metric("/usr/sbin/scutil", "--get", "LocalHostName") or socket.gethostname().split(".")[0]
+
+
 def hardware():
     memory = metric("/usr/sbin/sysctl", "-n", "hw.memsize")
     free = re.search(r"percentage:\s*(\d+)%", metric("/usr/bin/memory_pressure", "-Q"))
@@ -92,7 +97,7 @@ def hardware():
             medium = port[1] if port else "SSH"
             label = ("Thunderbolt" if medium.startswith("Thunderbolt") else medium) + " · " + device
         link = label
-    host = metric("/usr/sbin/scutil", "--get", "LocalHostName") or socket.gethostname().split(".")[0]
+    host = hostname()
     chip = metric("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")
     return dict(host=host, chip=chip, ram=int(memory) if memory.isdigit() else 0,
                 free=int(free[1]) if free else None, link=link)
@@ -260,7 +265,7 @@ def herdr(*args, timeout=4):
 
 def sessions():
     doc = read_record("job-sessions.json")
-    if doc is None and not (ROOT / "job-sessions.json").exists():
+    if doc is None and not os.path.lexists(ROOT / "job-sessions.json"):
         return {}, False
     jobs = (doc or {}).get("jobs")
     if not isinstance(jobs, dict) or doc.get("version") != 1:
@@ -286,7 +291,7 @@ def activity_fields(agent, state):
                 launchPending=agent.get("launch_pending") is True)
 
 
-def inventory(records):
+def inventory(records, *, for_control=False):
     raw = herdr("agent", "list").get("agents")
     spaces = herdr("workspace", "list").get("workspaces")
     if not isinstance(raw, list) or not isinstance(spaces, list):
@@ -317,12 +322,21 @@ def inventory(records):
         # Status changes are fine. A replaced agent, renamed workspace or
         # changed Factory association must invalidate a previously drawn button.
         session = a.get("agent_session")
-        reference = session.get("value") if isinstance(session, dict) else None
-        identity = [pane, wid, label, name, kind, a.get("terminal_id"), reference, job]
+        reference = [session.get(key) for key in ("source", "agent", "kind", "value")] if isinstance(session, dict) else None
+        terminal = a.get("terminal_id")
+        managed = (name.casefold().startswith("fjob-") or label.casefold().startswith("fjob-")
+                   or any(name == owner or wid == workspace for owner, workspace in records.values()))
+        identity = [pane, wid, labels.get(wid), a.get("name"), kind, terminal, reference, job, managed]
         proof = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         agents.append(dict(id=pane, name=name, kind=kind or "Agent", status=state,
                            workspace=label or wid, job=job, proof=proof, focused=a.get("focused") is True,
+                           controlReady=(not managed and wid in labels and isinstance(terminal, str)
+                                         and TERMINAL.fullmatch(terminal) is not None
+                                         and sum(isinstance(other, dict) and other.get("terminal_id") == terminal
+                                                 for other in raw) == 1),
                            **activity_fields(a, state)))
+        if for_control:
+            agents[-1]["terminal"] = terminal
     return agents
 
 
@@ -376,7 +390,65 @@ def focus(proof):
     return {"message": "Focused " + pane + " in Herdr."}
 
 
-def start(kind, project, nonce):
+def selected_agent(host, pane, proof):
+    if not host or host != hostname():
+        raise RuntimeError("The target Mac changed. Refresh before trying again.")
+    records, record_error = sessions()
+    if record_error:
+        raise RuntimeError("Factory ownership could not be checked on this Mac.")
+    matches = [agent for agent in inventory(records, for_control=True)
+               if agent["id"] == pane and agent["proof"] == proof]
+    if len(matches) != 1:
+        raise RuntimeError("Agent changed. Refresh and select it again.")
+    agent = matches[0]
+    if not agent["controlReady"]:
+        raise RuntimeError("Only independent agents with a stable terminal can be controlled here.")
+    if agent["launchPending"] or agent["status"] not in ("idle", "done", "working"):
+        raise RuntimeError("Agent is blocked or not ready for input.")
+    return agent
+
+
+def attach(host, pane, proof):
+    agent = selected_agent(host, pane, proof)
+    if not all(os.isatty(fd) for fd in (0, 1, 2)) or not HERDR:
+        raise RuntimeError("Herdr attachment requires a live terminal.")
+    try:
+        os.execv(HERDR, [HERDR, "terminal", "attach", agent["terminal"]])
+    except OSError:
+        raise RuntimeError("Could not open the Herdr client.") from None
+
+
+def prompt_text(value):
+    if (not isinstance(value, str) or not value.strip() or len(value.encode("utf-8")) > 8192
+            or any(ord(char) < 32 and char not in "\n\t" or ord(char) == 127 for char in value)):
+        raise RuntimeError("Enter a task of 1–8192 UTF-8 bytes without terminal control characters.")
+    return value
+
+
+def control(action, host, pane, proof, expected_state, sequence, value):
+    agent = selected_agent(host, pane, proof)
+    state = agent["status"]
+    if state != expected_state or sequence != str(agent["changeSequence"] or ""):
+        raise RuntimeError("Agent state changed. Refresh before trying again.")
+    if action == "prompt" and state in ("idle", "done"):
+        args, message = ("prompt", pane, prompt_text(value)), "Task sent to Herdr."
+    elif action == "interrupt" and state == "working" and value == "":
+        args, message = ("send-keys", pane, "esc"), "Escape sent. The agent was not stopped."
+    elif action == "rename" and isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", value) and not value.casefold().startswith("fjob-"):
+        args, message = ("rename", pane, value), "Agent renamed in Herdr."
+    else:
+        raise RuntimeError("Action is unavailable for this agent, or the name is invalid.")
+    herdr("agent", *args)
+    return {"message": message}
+
+
+def start(kind, project, nonce, *, host=None, initial=""):
+    if host is not None and (not host or host != hostname()):
+        raise RuntimeError("The target Mac changed. Refresh before trying again.")
+    if initial != "":
+        prompt_text(initial)
+    if host is not None and sessions()[1]:
+        raise RuntimeError("Factory ownership could not be checked on this Mac.")
     if kind not in ("codex", "claude"):
         raise RuntimeError("Choose Codex or Claude Code.")
     cwd = str(Path.home()) if project == "_" else projects().get(project)
@@ -405,10 +477,42 @@ def start(kind, project, nonce):
             raise RuntimeError()
     except RuntimeError:
         raise RuntimeError("Start unconfirmed. Check " + name + " in Herdr before retrying.") from None
+    if initial:
+        try:
+            records, record_error = sessions()
+            matches = [a for a in inventory(records, for_control=True)
+                       if a["id"] == pane and a["name"] == name and a["kind"] == kind
+                       and a["terminal"] == agent.get("terminal_id")]
+            if record_error or len(matches) != 1:
+                raise RuntimeError()
+            selected = matches[0]
+            control("prompt", host, pane, selected["proof"], selected["status"],
+                    str(selected["changeSequence"] or ""), initial)
+        except RuntimeError:
+            return {"message": "Started " + name + ". Initial task unconfirmed; check Herdr before sending again."}
+        return {"message": "Started " + name + " and sent its initial task."}
     return {"message": "Started " + name + " in Herdr."}
 
 
+def input_action():
+    try:
+        args = json.loads(sys.stdin.buffer.read(65537))
+        if not isinstance(args, list) or not args or not all(isinstance(arg, str) for arg in args):
+            raise ValueError()
+        for arg in args:
+            arg.encode("utf-8")
+    except (ValueError, RecursionError):
+        raise RuntimeError("Invalid action payload.") from None
+    if len(args) == 6 and args[0] == "start":
+        return start(*args[1:4], host=args[4], initial=args[5])
+    if len(args) == 7 and args[0] in ("prompt", "interrupt", "rename"):
+        return control(*args)
+    raise RuntimeError("Unknown action.")
+
+
 def main(args):
+    if args == ["input"]:
+        return input_action()
     if args == ["snapshot"]:
         return snapshot()
     if len(args) == 2 and args[0] == "history":
@@ -426,6 +530,12 @@ def main(args):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(main(sys.argv[1:])))
+        if len(sys.argv) == 5 and sys.argv[1] == "attach":
+            attach(*sys.argv[2:])
+        else:
+            print(json.dumps(main(sys.argv[1:])))
     except RuntimeError as error:
+        if sys.argv[1:2] == ["attach"]:
+            print(str(error), file=sys.stderr)
+            sys.exit(1)
         print(json.dumps({"error": str(error)}))

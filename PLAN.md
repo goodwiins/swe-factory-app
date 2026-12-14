@@ -19,9 +19,9 @@ The operator should be able to answer three questions from the same window.
 
 | Component | Responsibility |
 | --- | --- |
-| SwiftUI window | Mac selection, status, job and agent views, search, explicit launch and focus actions |
+| SwiftUI window | Mac selection, status, search, explicit launch, task, interrupt and rename controls, and embedded terminal for independent agents |
 | Existing dashboard | Read-only live jobs, leases, PR checks, Linear and GitHub links |
-| Per-Mac Python reader | Fetch dashboard data or cached jobs, check session records, sample memory, invoke bounded Herdr commands |
+| Per-Mac Python reader | Fetch dashboard data or cached jobs, check session records, sample memory, revalidate agent controls, and start an explicit Herdr attach client |
 | Herdr | Workspaces, panes, agent processes and terminal interaction |
 | SWE Factory | Job ownership, handoff, verification, approval and publication |
 
@@ -34,10 +34,9 @@ to every worker. The deployment and checks are in the [Mac guide](README.md).
 - **Confirm real launches in a disposable project.** Start one session of
   each runtime, observe it on the correct host, focus it and disconnect the
   cable. Check recovery without a duplicate workspace or automatic retry.
-- **Improve remote handoff.** If switching focus on another Mac is
-  insufficient, evaluate a local interactive Herdr client. Test that
-  disconnecting the client leaves the agent working. Keep decisions in the
-  authorized Factory flow.
+- **Confirm the embedded terminal with disposable runtimes.** Check that local
+  detach and a remote network interruption leave the agent running and that
+  reopening never replays input. Keep decisions in the authorized Factory flow.
 - **Measure before changing the backend.** Measure refresh latency, SSH
   overhead and CPU use with both Macs active. Consider a shared Rust service
   if multiple clients need a continuous Herdr event stream or polling costs

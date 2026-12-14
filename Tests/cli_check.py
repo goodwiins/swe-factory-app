@@ -28,11 +28,16 @@ def check(probe):
             try:
                 assert probe.inventory({}) == []
                 for runtime in ("claude", "codex"):
-                    probe.start(runtime, "_", "123456abcdef")
+                    probe.start(runtime, "_", "123456abcdef", host=probe.hostname(), initial="--literal test")
                     agent = probe.inventory({})[-1]
                     assert agent["kind"] == runtime
                     probe.focus(agent["proof"])
-                print("Herdr CLI passed with simulated workspaces, Claude Code and Codex")
+                    host = probe.hostname()
+                    reply = probe.control("interrupt", host, agent["id"], agent["proof"], "working", "", "")
+                    assert reply["message"].startswith("Escape sent")
+                    reply = probe.control("rename", host, agent["id"], agent["proof"], "idle", "", "sample-review")
+                    assert reply["message"] == "Agent renamed in Herdr."
+                print("Herdr CLI passed with simulated workspaces, runtimes, prompt, interrupt and rename")
             finally:
                 done.set()
                 thread.join(timeout=1)
@@ -59,7 +64,7 @@ def respond(server, done):
                 wid = "w" + str(len(spaces) + 1)
                 workspace = dict(workspace_id=wid, label=params["label"])
                 spaces.append(workspace)
-                pane = dict(pane_id=wid + ":p1", terminal_id="term_" + wid, workspace_id=wid)
+                pane = dict(pane_id=wid + ":p1", terminal_id="term_" + format(len(spaces), "x"), workspace_id=wid)
                 value = dict(type="workspace_created", workspace=workspace, root_pane=pane, tab={})
             elif method == "pane.get":
                 value = dict(type="pane_info", pane=pane)
@@ -69,6 +74,18 @@ def respond(server, done):
                 agents.append(agent)
                 value = dict(type="agent_started", agent=agent, argv=[agent["agent"]])
             elif method in ("agent.focus", "agent.get"):
+                value = dict(type="agent_info", agent=agent)
+            elif method == "agent.prompt":
+                assert params["target"] == agent["pane_id"] and params["text"] == "--literal test"
+                agent["agent_status"] = "working"
+                value = dict(type="agent_info", agent=agent)
+            elif method == "agent.send_keys":
+                assert params["target"] == agent["pane_id"] and params["keys"] == ["esc"]
+                agent["agent_status"] = "idle"
+                value = dict(type="agent_info", agent=agent)
+            elif method == "agent.rename":
+                assert params["target"] == agent["pane_id"] and params["name"] == "sample-review"
+                agent["name"] = params["name"]
                 value = dict(type="agent_info", agent=agent)
             else:
                 raise AssertionError(method)

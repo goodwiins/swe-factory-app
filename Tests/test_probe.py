@@ -48,7 +48,7 @@ class ProbeTest(unittest.TestCase):
             return {"agents": self.agents}
         if args == ("workspace", "list"):
             return {"workspaces": self.spaces}
-        if args[:2] == ("agent", "focus"):
+        if args[0] == "agent" and args[1] in ("focus", "prompt", "send-keys", "rename"):
             return {"agent": {"pane_id": args[2]}}
         if args[:2] == ("workspace", "create"):
             self.spaces.append(dict(label=args[3], workspace_id="w2"))
@@ -56,6 +56,84 @@ class ProbeTest(unittest.TestCase):
         if args[:2] == ("agent", "start"):
             return {"agent": {"name": args[2], "pane_id": args[6]}}
         self.fail(args)
+
+    def add_independent(self, state="idle"):
+        self.spaces.append(dict(workspace_id="wA", label="Review"))
+        agent = dict(name="review", workspace_id="wA", pane_id="wA:p1", terminal_id="term_123a",
+                     agent_status=state, agent="codex", agent_session={"kind": "codex", "value": "sample"})
+        self.agents.append(agent)
+        return agent
+
+    def test_control_revalidates_identity_state_and_factory_association(self):
+        raw = self.add_independent()
+        agent = probe.inventory(probe.sessions()[0])[1]
+        self.assertTrue(agent["controlReady"])
+        self.assertNotIn("terminal", agent)
+        text = "--literal $(touch /tmp/no);\nSecond line."
+        args = ("Sample", agent["id"], agent["proof"])
+        with patch.object(probe, "hostname", return_value="Sample"):
+            probe.control("prompt", *args, "idle", "", text)
+            self.assertEqual(self.calls[-1], ("agent", "prompt", agent["id"], text))
+            probe.control("rename", *args, "idle", "", "sample-review")
+            self.assertEqual(self.calls[-1], ("agent", "rename", agent["id"], "sample-review"))
+            with self.assertRaises(RuntimeError):
+                probe.control("rename", *args, "idle", "", "FJOB-reserved")
+            raw["agent_status"] = "working"
+            with self.assertRaisesRegex(RuntimeError, "state changed"):
+                probe.control("prompt", *args, "idle", "", text)
+            probe.control("interrupt", *args, "working", "", "")
+            self.assertEqual(self.calls[-1], ("agent", "send-keys", agent["id"], "esc"))
+            raw["agent_status"] = "blocked"
+            with self.assertRaisesRegex(RuntimeError, "blocked"):
+                probe.control("interrupt", *args, "working", "", "")
+            raw["agent_status"] = "idle"
+            for key, value in (("terminal_id", "term_f00"), ("agent_session", {"value": "replaced"})):
+                original = raw[key]
+                raw[key] = value
+                with self.assertRaisesRegex(RuntimeError, "Agent changed"):
+                    probe.selected_agent(*args)
+                raw[key] = original
+            with self.assertRaisesRegex(RuntimeError, "target Mac changed"):
+                probe.selected_agent("Wrong Mac", *args[1:])
+            self.put("job-sessions.json", dict(version=1, jobs={JOB: dict(agent="fjob-different", workspace_id="wA")}))
+            with self.assertRaises(RuntimeError):
+                probe.selected_agent(*args)
+            managed = probe.inventory(probe.sessions()[0])[1]
+            self.assertFalse(managed["controlReady"])
+            with self.assertRaisesRegex(RuntimeError, "Only independent"):
+                probe.selected_agent("Sample", managed["id"], managed["proof"])
+
+    def test_attach_uses_resolved_executable_and_rejects_non_tty(self):
+        raw = self.add_independent("working")
+        agent = probe.inventory(probe.sessions()[0])[1]
+        args = ("Sample", agent["id"], agent["proof"])
+        with patch.object(probe, "hostname", return_value="Sample"), patch.object(probe, "HERDR", "/mock/herdr"):
+            with patch.object(probe.os, "isatty", return_value=False), patch.object(probe.os, "execv") as launch:
+                with self.assertRaisesRegex(RuntimeError, "live terminal"):
+                    probe.attach(*args)
+                launch.assert_not_called()
+            with patch.object(probe.os, "isatty", return_value=True), patch.object(probe.os, "execv") as launch:
+                probe.attach(*args)
+                launch.assert_called_once_with("/mock/herdr", ["/mock/herdr", "terminal", "attach", raw["terminal_id"]])
+
+    def test_initial_task_is_sent_only_to_new_validated_idle_agent(self):
+        original = self.fake
+
+        def start_double(*args, **kwargs):
+            if args[:2] == ("agent", "start"):
+                self.calls.append(args)
+                self.agents.append(dict(name=args[2], pane_id=args[6], workspace_id="w2",
+                                        terminal_id="term_1234", agent="codex", agent_status="idle"))
+                return {"agent": self.agents[-1].copy()}
+            return original(*args, **kwargs)
+
+        with patch.object(probe, "hostname", return_value="Sample"), patch.object(probe, "herdr", start_double):
+            reply = probe.start("codex", "_", NONCE, host="Sample", initial="First task")
+            self.assertIn("sent its initial task", reply["message"])
+            self.assertEqual(self.calls[-1], ("agent", "prompt", "w2:p1", "First task"))
+            reply = probe.start("codex", "_", NONCE, host="Sample", initial="Do not replay")
+            self.assertIn("No duplicate", reply["message"])
+            self.assertEqual(sum(call[:2] == ("agent", "prompt") for call in self.calls), 1)
 
     def test_cache_keeps_fields_and_records_separate(self):
         self.put("jobs/" + JOB + "/job.json", {"cache": dict(phase="review", request="Search",

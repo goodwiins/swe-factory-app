@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build with Apple's Command Line Tools and the pinned Sparkle framework.
+# Build with Apple's Command Line Tools and the pinned dependencies.
 set -euo pipefail
 cd "$(dirname "$0")"
 app=".build/SWE Factory.app"
@@ -8,9 +8,9 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Frameworks"
 ditto .build/Sparkle/Sparkle.framework "$contents/Frameworks/Sparkle.framework"
 cp .build/Sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
-xcrun swiftc -swift-version 6 -O -target "$(uname -m)-apple-macos14.0" \
-    -F .build/Sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-    Sources/*.swift -o "$contents/MacOS/Factory"
+/bin/bash Tools/compile-app.sh
+cp .build/release/Factory "$contents/MacOS/Factory"
+install -m 0644 .build/checkouts/SwiftTerm/LICENSE "$contents/Resources/SwiftTerm-LICENSE.txt"
 cp Sources/probe.py "$contents/Resources/"
 cp Info.plist "$contents/"
 mkdir -p .build/Factory.iconset
