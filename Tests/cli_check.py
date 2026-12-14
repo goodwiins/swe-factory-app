@@ -30,7 +30,11 @@ def check(probe):
             try:
                 assert probe.inventory({}) == []
                 for runtime in ("claude", "codex"):
-                    probe.start(runtime, "demo", "123456abcdef", host=probe.hostname(), initial="--literal test")
+                    reply = probe.start(runtime, "demo", "123456abcdef", host=probe.hostname(), initial="--literal test")
+                    assert "sent its initial task" in reply["message"]
+                    retry = probe.start(runtime, "demo", "123456abcdef", host=probe.hostname(), initial="--literal test")
+                    assert retry.get("confirmedLaunch") == "123456abcdef"
+                    assert "No task sent on retry" in retry["message"]
                     agent = probe.inventory({})[-1]
                     assert agent["kind"] == runtime
                     host = probe.hostname()
@@ -73,7 +77,7 @@ def respond(server, done):
                 value = dict(type="pane_info", pane=pane)
             elif method == "agent.start":
                 agent = dict(**pane, name=params["name"], agent=params["kind"], agent_status="idle",
-                             interactive_ready=True, launch_pending=False)
+                             interactive_ready=True)
                 agents.append(agent)
                 value = dict(type="agent_started", agent=agent, argv=[agent["agent"]])
             elif method in ("agent.focus", "agent.get"):

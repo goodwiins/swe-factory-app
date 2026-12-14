@@ -184,6 +184,11 @@ activity. Select a card to return to its inspector.
   retries. Check that workspace in Herdr. Wait for a pending agent to finish
   starting, or close the workspace only if you have verified it is empty and
   no longer needed. A retry that finds the existing agent sends no task.
+  The destination Mac serializes attempts with the same launch ID using an
+  empty lock file in `~/Library/Caches/SWE Factory/launches`. A retry can
+  confirm one matching agent that is working or ready for input. If the
+  session, terminal or turn changes before the first task, check Herdr
+  before sending anything manually.
 
 The app stores SSH destinations, alert preferences and identifiers for unconfirmed
 launches in its preferences. If enabled, macOS notifications can show Mac names
@@ -195,6 +200,8 @@ forwarding. Only add Macs you trust.
 
 ```sh
 ./test.sh
+# Optional cross-repository check with a local engine checkout and synthetic jobs.
+python3 -ISB Tests/dashboard_check.py ../swe-factory
 # Optional: test a real SSH PTY with a disposable loopback sshd and fake agent.
 /usr/bin/python3 -ISB Tests/pty_check.py --swift --ssh
 # Optional read-only connection check after the tests build the Swift client.

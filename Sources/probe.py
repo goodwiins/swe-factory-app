@@ -4,6 +4,7 @@ Keep this standalone for the system Python on the other Mac. No daemon, no
 terminal reads, no Factory writes. The dashboard owns live jobs and PR checks.
 """
 import datetime
+import fcntl
 import hashlib
 import http.client
 import json
@@ -361,7 +362,8 @@ def agent_identity(agent):
 
 
 def agent_turn(agent):
-    return agent.get("agent_status"), agent.get("state_change_seq"), agent.get("launch_pending")
+    return (agent.get("agent_status"), agent.get("state_change_seq"),
+            agent.get("launch_pending", False), agent.get("interactive_ready", False))
 
 
 def projects():
@@ -477,8 +479,10 @@ def prompt_text(value):
     return value
 
 
-def control(action, host, pane, proof, expected_state, sequence, value):
+def control(action, host, pane, proof, expected_state, sequence, value, *, launch=None):
     agent = selected_agent(host, pane, proof)
+    if launch is not None and (agent["identity"] != agent_identity(launch) or agent["turn"] != agent_turn(launch)):
+        raise RuntimeError("Launched agent or turn changed.")
     state = agent["status"]
     if state != expected_state or sequence != str(agent["changeSequence"] or ""):
         raise RuntimeError("Agent state changed. Refresh before trying again.")
@@ -509,6 +513,33 @@ def start(kind, project, nonce, *, host=None, initial=""):
         raise RuntimeError("This Factory project is unavailable on this Mac. Refresh and choose a project.")
     if not re.fullmatch(r"[a-f0-9]{12}", nonce):
         raise RuntimeError("Invalid launch ID.")
+    # Local and SSH probes share the destination user's cache. Keep the empty
+    # file in place so all contenders lock the same inode, even after a crash.
+    locks = Path.home() / "Library/Caches/SWE Factory/launches"
+    try:
+        locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (locks / nonce).open("ab") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {"error": "Launch already in progress. Check Herdr before retrying."}
+            return start_locked(kind, cwd, nonce, host, initial)
+    except OSError:
+        raise RuntimeError("Could not coordinate this launch. Check Herdr before retrying.") from None
+
+
+def launch_ready(agent, kind):
+    pane, terminal = agent.get("pane_id"), agent.get("terminal_id")
+    state = agent.get("agent_status")
+    # Herdr 0.9.1 omits false flags from its JSON.
+    return (agent.get("agent") == kind and agent.get("launch_pending", False) is False
+            and isinstance(pane, str) and PANE.fullmatch(pane)
+            and pane.split(":")[0] == agent.get("workspace_id")
+            and isinstance(terminal, str) and TERMINAL.fullmatch(terminal)
+            and (state == "working" or (state in ("idle", "done") and agent.get("interactive_ready") is True)))
+
+
+def start_locked(kind, cwd, nonce, host, initial):
     name = "desk-" + kind + "-" + nonce
     agents = herdr("agent", "list").get("agents")
     spaces = herdr("workspace", "list").get("workspaces")
@@ -517,10 +548,8 @@ def start(kind, project, nonce, *, host=None, initial=""):
     previous = [agent for agent in objects(agents) if agent.get("name") == name]
     workspaces = [space for space in objects(spaces) if space.get("label") == name]
     if previous or workspaces:
-        if (len(previous) == len(workspaces) == 1 and previous[0].get("agent") == kind
-                and previous[0].get("workspace_id")
-                and previous[0]["workspace_id"] == workspaces[0].get("workspace_id")
-                and not previous[0].get("launch_pending")):
+        if (len(previous) == len(workspaces) == 1 and launch_ready(previous[0], kind)
+                and previous[0]["workspace_id"] == workspaces[0].get("workspace_id")):
             return {"confirmedLaunch": nonce,
                     "message": name + " already running. No duplicate started. No task sent on retry."}
         return {"error": "Unconfirmed launch " + name + " still exists. Check the agent and workspace "
@@ -533,7 +562,8 @@ def start(kind, project, nonce, *, host=None, initial=""):
             raise RuntimeError()
         started = herdr("agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", "30000", timeout=35)
         agent = started.get("agent")
-        if not isinstance(agent, dict) or agent.get("pane_id") != pane or agent.get("name") != name:
+        if (not isinstance(agent, dict) or agent.get("pane_id") != pane or agent.get("name") != name
+                or not launch_ready(agent, kind)):
             raise RuntimeError()
     except RuntimeError:
         raise RuntimeError("Start unconfirmed. Check " + name + " in Herdr before retrying.") from None
@@ -541,13 +571,13 @@ def start(kind, project, nonce, *, host=None, initial=""):
         try:
             records, record_error = sessions()
             matches = [a for a in inventory(records, for_control=True)
-                       if a["id"] == pane and a["name"] == name and a["kind"] == kind
-                       and a["terminal"] == agent.get("terminal_id")]
+                       if a["identity"] == agent_identity(agent) and a["turn"] == agent_turn(agent)
+                       and a["workspace"] == name]
             if record_error or len(matches) != 1:
                 raise RuntimeError()
             selected = matches[0]
             control("prompt", host, pane, selected["proof"], selected["status"],
-                    str(selected["changeSequence"] or ""), initial)
+                    str(selected["changeSequence"] or ""), initial, launch=agent)
         except RuntimeError:
             return {"confirmedLaunch": nonce,
                     "message": "Started " + name + ". Initial task unconfirmed; check Herdr before sending again."}
