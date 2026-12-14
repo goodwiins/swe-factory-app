@@ -1,11 +1,12 @@
-## Mac monitoring and job triage in 0.4.0
+## Manage Herdr agents in SWE Factory 0.5.0
 
-- See working and blocked agent counts and free memory for each Mac. Offline readings remain available under **Last seen**.
-- Open **Recent activity** to inspect the last 48 changes without moving focus in Herdr. The app combines duplicate decision alerts from shared jobs.
-- Pin jobs, snooze an alert, group by Mac or repository, and search for words in any order. Use **⌥⌘]** and **⌥⌘[** to step through items needing attention.
-- The app retries each Mac independently after network changes and wake. Pins, snoozes and recent activity last until you quit the app.
+- Press **⌘N**, choose a Mac and select one of its available Factory projects. If there is only one project, the app selects it for you. New agents can no longer start in your home directory.
+- Start Codex or Claude Code with an optional first task. In **All agents**, select an independent agent to send a follow-up task, rename it or interrupt a running turn with Escape.
+- **Open Terminal** streams the selected agent’s terminal locally or over SSH. **Detach and Close** leaves the agent running. After a disconnect, check Herdr before reconnecting or retrying a task.
 
-This release works with the existing dashboard and Herdr reader. It requires no Factory service upgrade.
+These controls require a verified independent agent. Factory-managed jobs keep their existing ownership and approval process. The app disables controls when it cannot verify ownership.
+
+The embedded terminal is a preview. Simultaneous viewers and physical network interruptions still need testing on two Macs. See the [verification notes](https://github.com/goodwiins/swe-factory-app/blob/v0.5.0/docs/agent-controls-verification.md).
 
 ## Install on an Apple silicon Mac
 

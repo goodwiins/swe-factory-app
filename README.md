@@ -42,7 +42,7 @@ Factory installation adds jobs and job-to-agent matching.
 
 ### Manage independent agents
 
-- **New Agent** creates a separate Herdr workspace on the selected Mac, without claiming a Factory job. An optional initial task is sent only after Herdr confirms the new agent and the reader verifies its identity and state.
+- **[New Agent](docs/screenshots/README.md#new-agent)** opens a separate Herdr workspace in a Factory project on the selected Mac. An optional initial task is sent only after Herdr confirms the new agent and the reader verifies its identity and state.
 - Select an independent agent in **All agents** or its Mac's agent list. **Send Task** is available when idle or done; **Interrupt…** asks before sending Escape to a running turn, without killing it. **Rename…** changes only the Herdr name.
 - **Open Terminal** explicitly attaches to the selected Herdr terminal over a live PTY, locally or through a saved SSH connection. **Detach and Close** leaves the agent running. A disconnected terminal never reconnects automatically. The app doesn't record the stream or send it to notifications; the agent and Herdr retain their own normal history.
 - Factory-managed, blocked, offline, and unverified agents cannot use these controls. If a turn changes or the Mac disconnects while a task or confirmation sheet is open, close the sheet and select the agent again. Sleep detaches the terminal. After an unconfirmed action, check Herdr before trying again. The app does not resend actions or approve jobs.
@@ -165,13 +165,17 @@ activity. Select a card to return to its inspector.
 - **Focus in Herdr** rechecks the pane and agent association, then switches
   the selected Mac's Herdr focus. It does not stream the terminal to this
   window. Herdr may mark a completed agent as seen.
-- **New Agent** (⌘N) creates a separate unfocused workspace in the chosen
-  Mac's home directory or a registered repository. The corresponding runtime
-  must be installed and signed in there. An initial task is optional; no
-  approval, worktree or Factory lease is created. A repository folder is shared with any other
-  work in that checkout. On a lost response, the next attempt for the same
-  Mac, runtime and folder checks the previous name first. Check Herdr before
-  retrying. A partial launch can leave an empty workspace.
+- **New Agent** (⌘N) lists Factory projects that have a folder on the selected
+  Mac. Switching Macs resets the choice. A single project is preselected.
+  If the list is empty, check the project's registration and folder on that
+  Mac, then click **Refresh**. Older installations without a profiles directory
+  can use their built-in project when its checkout is present.
+- Launch requires a signed-in runtime and a project that still exists on
+  the destination Mac. The agent shares the checkout with other work there.
+  It gets a separate, unfocused workspace without claiming a Factory lease or
+  creating a worktree. If the response is lost, retrying the same Mac, runtime
+  and project checks the previous workspace name first. Check Herdr before
+  retrying because a partial launch can leave an empty workspace.
 
 The app stores SSH destinations, alert preferences and identifiers for unconfirmed
 launches in its preferences. If enabled, macOS notifications can show Mac names

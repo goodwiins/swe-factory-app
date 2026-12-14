@@ -27,7 +27,7 @@ REPO = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 CAP = 2 * 1024 * 1024
 
 
-def read_record(*parts):
+def read_bytes(*parts):
     """Only bounded, regular, unlinked-to-elsewhere files below Factory."""
     try:
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -46,9 +46,16 @@ def read_record(*parts):
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_dev != device:
                 return None
             raw = stream.read(CAP + 1)
-            doc = json.loads(raw) if len(raw) <= CAP else None
-            return doc if isinstance(doc, dict) else None
-    except (OSError, ValueError, RecursionError):
+            return raw if len(raw) <= CAP else None
+    except (OSError, ValueError):
+        return None
+
+
+def read_record(*parts):
+    try:
+        doc = json.loads(read_bytes(*parts) or b"null")
+        return doc if isinstance(doc, dict) else None
+    except (ValueError, RecursionError):
         return None
 
 
@@ -355,15 +362,34 @@ def agent_generation(agent):
 
 def projects():
     result = {}
+    home = Path.home().resolve()
     for file in names("repos"):
         if not file.endswith(".json") or not REPO.fullmatch(file[:-5]):
             continue
         profile = read_record("repos", file) or {}
         path = profile.get("path")
-        if isinstance(path, str) and path.startswith(("/", "~/")) and "\x00" not in path and profile.get("name", file[:-5]) == file[:-5]:
-            folder = Path(path).expanduser()
-            if folder.is_dir():
+        if (not isinstance(path, str) or not path.startswith(("/", "~/")) or "\x00" in path
+                or ".." in Path(path).parts or profile.get("name") != file[:-5]):
+            continue
+        try:
+            folder = Path(path).expanduser().resolve(strict=True)
+            if folder.is_dir() and folder not in (home, Path("/")):
                 result[file[:-5]] = str(folder)
+        except (OSError, RuntimeError):
+            continue
+    # Older Factory installs have a built-in project and no repos directory.
+    # Require the actual Factory installation and checkout, never fall back to $HOME.
+    if not os.path.lexists(ROOT / "repos"):
+        # Read only a literal legacy REPO declaration. Never execute the helper.
+        source = read_bytes("bin", "factory") or b""
+        paths = re.findall(rb'^REPO = HOME / "([a-zA-Z0-9_-]+)" / "([a-zA-Z0-9_-]+)"$', source, re.M)
+        if len(paths) == 1:
+            try:
+                default = home.joinpath(*(part.decode("ascii") for part in paths[0])).resolve(strict=True)
+                if default not in (home, Path("/")) and (default / ".git").exists():
+                    result["nous"] = str(default)
+            except (OSError, RuntimeError):
+                pass
     return result
 
 
@@ -473,9 +499,9 @@ def start(kind, project, nonce, *, host=None, initial=""):
         raise RuntimeError("Factory ownership could not be checked on this Mac.")
     if kind not in ("codex", "claude"):
         raise RuntimeError("Choose Codex or Claude Code.")
-    cwd = str(Path.home()) if project == "_" else projects().get(project)
+    cwd = projects().get(project)
     if not cwd:
-        raise RuntimeError("Project is unavailable on this Mac.")
+        raise RuntimeError("This Factory project is unavailable on this Mac. Refresh and choose a project.")
     if not re.fullmatch(r"[a-f0-9]{12}", nonce):
         raise RuntimeError("Invalid launch ID.")
     name = "desk-" + kind + "-" + nonce

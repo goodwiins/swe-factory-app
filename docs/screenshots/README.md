@@ -126,9 +126,13 @@ Focus switches to the verified pane on its own Mac. The confirmation names the p
 
 ### New Agent
 
-Press **⌘N** to pick the destination, runtime and folder. Add an optional initial task. **Start Agent** creates a separate Herdr workspace without claiming a Factory job.
+Press **⌘N** and choose a Mac. Select one of its Factory projects, choose Codex or Claude Code, and optionally add an initial task. **Start Agent** creates a separate Herdr workspace without claiming a Factory job.
 
-[![New Herdr agent sheet with the optional initial task field](new-agent.png)](new-agent.png)
+[![New Agent waiting for a Factory project selection](new-agent.png)](new-agent.png)
+
+If the Mac has no available projects, launch stays disabled. Register a project or restore its folder on that Mac, then click **Refresh**.
+
+[![Empty Factory project list with Refresh and a disabled Start Agent button](empty-projects.png)](empty-projects.png)
 
 ## Embedded terminal
 
@@ -136,13 +140,13 @@ Press **⌘N** to pick the destination, runtime and folder. Add an optional init
 
 [![Embedded terminal showing a synthetic Codex review on a sample Mac](terminal.png)](terminal.png)
 
-Regenerate these two sample captures locally with `bash Tools/capture-gallery.sh` (requires screen recording permission). The gallery build has no live probe, Herdr target, notifications or updater.
+Regenerate the New Agent, shared repository and terminal captures locally with `bash Tools/capture-gallery.sh` (requires screen recording permission). The gallery build has no live probe, Herdr target, notifications or updater.
 
 ### Shared repository warning
 
 Choosing a registered project can put a second agent in a folder already in use. Check the job's lease and worktree before editing.
 
-[![Claude Code selected on the Mac mini with an active repository warning](workspace-warning.png)](workspace-warning.png)
+[![Single Factory project preselected with an active repository warning](workspace-warning.png)](workspace-warning.png)
 
 ### Session mismatch
 

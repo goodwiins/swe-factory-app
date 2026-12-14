@@ -14,12 +14,14 @@ cp .build/release/Factory "$app/MacOS/Factory"
 ditto .build/Sparkle/Sparkle.framework "$app/Frameworks/Sparkle.framework"
 codesign --force --sign - "$dir/SWE Factory Gallery.app"
 xcrun swiftc Tools/GalleryWindow.swift -o "$dir/window"
-for shot in terminal new-agent; do
-    if [[ "$shot" == new-agent ]]; then
-        "$app/MacOS/Factory" --launch-sheet &
-    else
-        "$app/MacOS/Factory" &
-    fi
+for shot in terminal new-agent empty-projects workspace-warning; do
+    case "$shot" in
+        terminal) args=(--terminal) ;;
+        new-agent) args=(--launch-sheet) ;;
+        empty-projects) args=(--launch-sheet --no-projects) ;;
+        workspace-warning) args=(--launch-sheet --shared-project) ;;
+    esac
+    "$app/MacOS/Factory" "${args[@]}" &
     pid=$!
     window="$("$dir/window" "$pid")"
     sleep 2
@@ -28,4 +30,4 @@ for shot in terminal new-agent; do
     wait "$pid" 2>/dev/null || true
     pid=""
 done
-cp "$dir/terminal.png" "$dir/new-agent.png" docs/screenshots/
+cp "$dir/"*.png docs/screenshots/

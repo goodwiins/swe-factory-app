@@ -122,7 +122,7 @@ struct ModelTests {
         for id in ["work-laptop", "dev@192.0.2.23", "mac.local"] { precondition(Probe.valid(id)) }
         for id in ["", "-t", "a b", "user@-host", "host;cmd", "a\nb"] { precondition(!Probe.valid(id)) }
         let task = "Don't expand $(uname);\nuse this literally."
-        let launch = Action.start("claude", "_", "0123456789ab", host: "Sample", initial: task)
+        let launch = Action.start("claude", "demo", "0123456789ab", host: "Sample", initial: task)
         precondition(launch.arguments == ["input"] && launch.input?.last == task)
         let inputReply = try Probe.run(launch, on: "", script: probe)
         let received = try JSONDecoder().decode([String].self, from: inputReply)

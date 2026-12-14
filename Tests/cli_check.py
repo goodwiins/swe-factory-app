@@ -18,6 +18,8 @@ def check(probe):
         os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", HERDR_SOCKET_PATH=tmp + "/test.sock",
                           HERDR_CONFIG_PATH=tmp + "/config.toml")
         probe.ROOT = Path(tmp) / "factory"
+        (probe.ROOT / "repos").mkdir(parents=True)
+        (probe.ROOT / "repos/demo.json").write_text(json.dumps({"name": "demo", "path": str(probe.ROOT)}))
         with socket.socket(socket.AF_UNIX) as server:
             server.bind(os.environ["HERDR_SOCKET_PATH"])
             server.listen()
@@ -28,7 +30,7 @@ def check(probe):
             try:
                 assert probe.inventory({}) == []
                 for runtime in ("claude", "codex"):
-                    probe.start(runtime, "_", "123456abcdef", host=probe.hostname(), initial="--literal test")
+                    probe.start(runtime, "demo", "123456abcdef", host=probe.hostname(), initial="--literal test")
                     agent = probe.inventory({})[-1]
                     assert agent["kind"] == runtime
                     probe.focus(agent["proof"])
@@ -61,6 +63,7 @@ def respond(server, done):
             elif method == "agent.list":
                 value = dict(type="agent_list", agents=agents)
             elif method == "workspace.create":
+                assert params["cwd"] == str((Path.home() / "factory").resolve())
                 wid = "w" + str(len(spaces) + 1)
                 workspace = dict(workspace_id=wid, label=params["label"])
                 spaces.append(workspace)

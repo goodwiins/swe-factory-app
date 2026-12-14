@@ -189,6 +189,7 @@ class ProbeTest(unittest.TestCase):
                              for call in self.calls))
 
     def test_initial_task_is_sent_only_to_new_validated_idle_agent(self):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
         original = self.fake
 
         def start_double(*args, **kwargs):
@@ -200,10 +201,10 @@ class ProbeTest(unittest.TestCase):
             return original(*args, **kwargs)
 
         with patch.object(probe, "hostname", return_value="Sample"), patch.object(probe, "herdr", start_double):
-            reply = probe.start("codex", "_", NONCE, host="Sample", initial="First task")
+            reply = probe.start("codex", "demo", NONCE, host="Sample", initial="First task")
             self.assertIn("sent its initial task", reply["message"])
             self.assertEqual(self.calls[-1], ("agent", "prompt", "w2:p1", "First task"))
-            reply = probe.start("codex", "_", NONCE, host="Sample", initial="Do not replay")
+            reply = probe.start("codex", "demo", NONCE, host="Sample", initial="Do not replay")
             self.assertIn("No duplicate", reply["message"])
             self.assertEqual(sum(call[:2] == ("agent", "prompt") for call in self.calls), 1)
 
@@ -405,30 +406,67 @@ class ProbeTest(unittest.TestCase):
         os.link(linked, self.root / "hardlink")
         self.assertIsNone(probe.read_record("hardlink"))
 
+    def test_project_only_launch_and_stale_checkout(self):
+        folder = self.root / "checkout"
+        folder.mkdir()
+        self.put("repos/demo.json", dict(name="demo", path=str(folder)))
+        self.put("repos/bad.json", dict(name="other", path=str(folder)))
+        self.put("repos/home.json", dict(name="home", path=str(Path.home())))
+        self.put("repos/missing.json", dict(name="missing", path=str(self.root / "gone")))
+        self.assertEqual(probe.projects(), {"demo": str(folder.resolve())})
+        folder.rmdir()
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            probe.start("codex", "demo", NONCE)
+        self.assertFalse(self.calls)
+
+    def test_snapshot_only_lists_available_projects_on_this_mac(self):
+        (self.root / "project").mkdir()
+        (self.root / "home-link").symlink_to(self.root, target_is_directory=True)
+        for name, path in (("valid", "~/project"), ("root", "/"), ("alias", "~/home-link"),
+                           ("escape", "~/project/.."), ("relative", "project")):
+            self.put(f"repos/{name}.json", dict(name=name, path=path))
+        with patch.dict(os.environ, HOME=str(self.root)):
+            self.assertEqual(probe.snapshot()["projects"], ["valid"])
+
+    def test_older_factory_with_builtin_checkout(self):
+        helper = self.root / "bin/factory"
+        helper.parent.mkdir()
+        helper.write_text('REPO = HOME / "development" / "sample"\nraise SystemExit(1)\n')
+        directory = self.root / "development/sample"
+        with patch.object(Path, "home", return_value=self.root):
+            self.assertEqual(probe.projects(), {})
+            (directory / ".git").mkdir(parents=True)
+            self.assertEqual(probe.projects(), {"nous": str(directory.resolve())})
+            self.put("repos/nous.json", dict(name="nous", path="~/missing"))
+            self.assertEqual(probe.projects(), {})
+
     def test_both_runtimes_start_separate_unprompted_sessions(self):
         self.put("repos/project.json", dict(name="project", path=str(self.root)))
         for runtime in ("claude", "codex"):
             probe.start(runtime, "project", NONCE)
             name = "desk-" + runtime + "-" + NONCE
-            self.assertEqual(self.calls[-2], ("workspace", "create", "--label", name, "--cwd", str(self.root), "--no-focus"))
+            self.assertEqual(self.calls[-2], ("workspace", "create", "--label", name, "--cwd", str(self.root.resolve()), "--no-focus"))
             self.assertEqual(self.calls[-1], ("agent", "start", name, "--kind", runtime, "--pane", "w2:p1", "--timeout", "30000"))
             probe.start(runtime, "project", NONCE)
             self.assertEqual(self.calls[-1], ("workspace", "list"))
 
     def test_bad_launch_arguments_never_reach_herdr(self):
-        for args in (("shell", "_", NONCE), ("codex", "../../", NONCE), ("claude", "_", "wrong")):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        for args in (("shell", "demo", NONCE), ("codex", "../../", NONCE), ("claude", "demo", "wrong"),
+                     ("codex", "_", NONCE), ("codex", "missing", NONCE)):
             with self.assertRaises(RuntimeError):
                 probe.start(*args)
         self.assertEqual(self.calls, [])
 
     def test_no_duplicate_after_lost_start_reply(self):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
         def lost(*args, **kwargs):
             if args[:2] == ("agent", "start"):
                 raise RuntimeError()
             return self.fake(*args, **kwargs)
         with patch.object(probe, "herdr", lost), self.assertRaisesRegex(RuntimeError, "unconfirmed"):
-            probe.start("claude", "_", NONCE)
-        self.assertIn("exists", probe.start("claude", "_", NONCE)["message"])
+            probe.start("claude", "demo", NONCE)
+        self.assertIn("exists", probe.start("claude", "demo", NONCE)["message"])
         self.assertEqual(sum(c[:2] == ("workspace", "create") for c in self.calls), 1)
 
 

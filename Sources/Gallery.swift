@@ -18,9 +18,16 @@ struct GalleryApp: App {
     }
 
     private func sample(_ id: String) -> Mac {
-        Mac(id: id, host: id.isEmpty ? "Sample-Studio" : "Sample-MacBook-Pro", chip: "Apple M5 Pro",
+        let shared = CommandLine.arguments.contains("--shared-project")
+        let projects = CommandLine.arguments.contains("--no-projects") ? [] : (shared ? ["example"] : ["example", "search"])
+        let jobs = shared && id.isEmpty ? [
+            Job(id: "2026-01-01-search", title: "Review search index", issue: "", repo: "example", phase: "coding",
+                hold: "", home: "Sample-Studio", lease: "", ci: "", pr: nil, round: nil, prURL: nil, issueURL: nil,
+                record: nil, live: true, drift: nil, identity: nil, updatedAt: nil)
+        ] : []
+        return Mac(id: id, host: id.isEmpty ? "Sample-Studio" : "Sample-MacBook-Pro", chip: "Apple M5 Pro",
             link: id.isEmpty ? "This Mac" : "Thunderbolt", source: "live", ram: 48 * 1024 * 1024 * 1024,
-            free: 65, jobs: [], agents: id.isEmpty ? [] : [agent], projects: ["example"],
+            free: 65, jobs: jobs, agents: id.isEmpty ? [] : [agent], projects: projects,
             herdrError: nil, recordError: false, probeVersion: 1, capabilities: ["agentControls", "terminalV1"])
     }
 
