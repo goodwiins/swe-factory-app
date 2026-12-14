@@ -26,9 +26,9 @@ extension Fleet: UNUserNotificationCenterDelegate {
     func notify(_ event: JobEvent, on mac: Mac) {
         let content = UNMutableNotificationContent()
         content.title = event.message
-        let issue = mac.jobs.first { $0.id == event.job }?.issue ?? ""
-        content.body = [mac.name, issue].filter { !$0.isEmpty }.joined(separator: " · ")
-        content.userInfo = ["mac": mac.id, "job": event.job]
+        content.body = [mac.name, event.target.issue].filter { !$0.isEmpty }.joined(separator: " · ")
+        guard let target = try? JSONEncoder().encode(event.target) else { return }
+        content.userInfo = ["mac": mac.id, "target": target]
         content.sound = .default
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         Task {
@@ -46,11 +46,12 @@ extension Fleet: UNUserNotificationCenterDelegate {
                                             didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let host = info["mac"] as? String, let id = info["job"] as? String else { return }
+              let host = info["mac"] as? String, let data = info["target"] as? Data,
+              let target = try? JSONDecoder().decode(JobReference.self, from: data) else { return }
         await MainActor.run {
             NSApp.activate(ignoringOtherApps: true)
             NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
-            reveal(id, on: host)
+            reveal(target.id, on: host, verifying: target)
         }
     }
 }

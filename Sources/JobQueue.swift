@@ -159,8 +159,26 @@ struct QueueFilter: Hashable {
     }
 }
 
+struct JobReference: Codable, Hashable {
+    let id, repo, issue: String
+    let identity, agentProof: String?
+
+    init(_ job: Job, agentProof: String? = nil) {
+        id = job.id
+        repo = job.repo
+        issue = job.issue
+        identity = job.identity
+        self.agentProof = agentProof
+    }
+
+    func matches(_ item: Item) -> Bool {
+        guard !item.isAgent, let job = item.job else { return false }
+        return self == JobReference(job, agentProof: agentProof == nil ? nil : item.agent?.proof)
+    }
+}
+
 struct JobEvent: Equatable {
-    let job: String
+    let target: JobReference
     let message: String
 
     // Compare successive healthy readings of the same Mac. No startup or reconnect flood.
@@ -169,11 +187,11 @@ struct JobEvent: Equatable {
         var result = [JobEvent]()
         for job in new.jobs {
             guard let previous = old.jobs.first(where: { $0.id == job.id }),
-                  previous.identity == job.identity else { continue }
-            if job.live && previous.live && !job.finished &&
+                  JobReference(previous) == JobReference(job) else { continue }
+            if old.source == "live" && new.source == "live" && job.live && previous.live && !job.finished &&
                 ((job.phase == "escalated" && previous.phase != "escalated") ||
                  (!job.hold.isEmpty && job.hold != previous.hold)) {
-                result.append(JobEvent(job: job.id, message: "Decision needed"))
+                result.append(JobEvent(target: JobReference(job), message: "Decision needed"))
                 continue
             }
             guard old.herdrError == nil, new.herdrError == nil,
@@ -181,7 +199,8 @@ struct JobEvent: Equatable {
                   let before = old.agents.first(where: { $0.job == job.id && $0.id == agent.id && $0.proof == agent.proof }),
                   before.status != agent.status, before.status != "unknown" else { continue }
             if agent.status == "done" || agent.status == "blocked" {
-                result.append(JobEvent(job: job.id, message: agent.status == "done" ? "Agent finished" : "Agent needs input"))
+                result.append(JobEvent(target: JobReference(job, agentProof: agent.proof),
+                                       message: agent.status == "done" ? "Agent finished" : "Agent needs input"))
             }
         }
         return result

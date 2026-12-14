@@ -117,8 +117,10 @@ final class Fleet: NSObject, ObservableObject {
         query = ""
     }
 
-    func reveal(_ id: String, on host: String) {
-        guard let item = machines[host].flatMap({ Item.all($0).first { !$0.isAgent && $0.job?.id == id } }) else {
+    func reveal(_ id: String, on host: String, verifying target: JobReference? = nil) {
+        guard let mac = machines[host], mac.id == host,
+              let item = Item.all(mac).first(where: { !$0.isAgent && $0.job?.id == id }),
+              target == nil || (!offline.contains(host) && target?.matches(item) == true) else {
             notice = "This job is unavailable on \(label(host)). Refresh the Mac and try again."
             return
         }
@@ -190,10 +192,10 @@ final class Fleet: NSObject, ObservableObject {
                             recent.connection(target, online: true, now: received)
                         }
                     }
-                    recent.observe(previous: previous, current: mac, now: received)
+                    let alerts = recent.observe(previous: previous, current: mac, now: received)
                     marks.reconcile(mac, now: received)
                     if alertsEnabled {
-                        for event in JobEvent.changes(from: previous, to: mac) {
+                        for event in alerts {
                             notify(event, on: mac)
                         }
                     }

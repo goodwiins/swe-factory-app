@@ -1,9 +1,11 @@
-## Active Jobs in 0.3.0
+## Mac monitoring and job triage in 0.4.0
 
-- Separate open jobs from confirmed work. Switch between list and board, then filter by Mac, activity, repository, phase or CI.
-- Follow blockers, see failed checks and expand review history on either Mac. Inspect the job age, last recorded change and lease heartbeat when available.
-- Spot offline Macs and keep their last readings without counting stale agents as working.
-- Use the bell in Active Jobs to opt in to completion and decision notifications. Keep the window open for alerts.
+- See working and blocked agent counts and free memory for each Mac. Offline readings remain available under **Last seen**.
+- Open **Recent activity** to inspect the last 48 changes without moving focus in Herdr. The app combines duplicate decision alerts from shared jobs.
+- Pin jobs, snooze an alert, group by Mac or repository, and search for words in any order. Use **⌥⌘]** and **⌥⌘[** to step through items needing attention.
+- The app retries each Mac independently after network changes and wake. Pins, snoozes and recent activity last until you quit the app.
+
+This release works with the existing dashboard and Herdr reader. It requires no Factory service upgrade.
 
 ## Install on an Apple silicon Mac
 

@@ -93,7 +93,7 @@ extension Agent {
 struct RecentChange: Identifiable {
     enum Subject: Equatable {
         case mac
-        case job(id: String, identity: String?, repo: String)
+        case job(JobReference)
         case agent(pane: String, proof: String)
     }
 
@@ -109,8 +109,7 @@ struct RecentChange: Identifiable {
         return Item.all(mac).first { item in
             switch subject {
             case .mac: return false
-            case let .job(id, identity, repo):
-                return !item.isAgent && item.job?.id == id && item.job?.identity == identity && item.job?.repo == repo
+            case let .job(target): return target.matches(item)
             case let .agent(pane, proof):
                 return item.isAgent && item.agent?.id == pane && item.agent?.proof == proof
             }
@@ -122,7 +121,20 @@ struct RecentActivity {
     private(set) var events: [RecentChange] = []
     static let limit = 48
 
-    mutating func remove(_ host: String) { events.removeAll { $0.host == host } }
+    // Two live dashboards can report the same transition a poll apart. Only
+    // coalesce decisions with full shared identity, never host-local pane events.
+    private struct Decision: Hashable {
+        let target: JobReference
+        let phase, hold: String
+        let kind: String?
+        let round: Int?
+    }
+    private var decisions: [Decision: (host: String, at: Date)] = [:]
+
+    mutating func remove(_ host: String) {
+        events.removeAll { $0.host == host }
+        decisions = decisions.filter { $0.value.host != host }
+    }
 
     mutating func connection(_ id: String, online: Bool, now: Date) {
         add([RecentChange(host: id, subject: .mac, name: "", message: online ? "Reconnected" : "Connection lost", at: now)])
@@ -133,10 +145,25 @@ struct RecentActivity {
         events = Array((changes + events).prefix(Self.limit))
     }
 
-    mutating func observe(previous: Mac?, current: Mac, now: Date) {
-        guard let previous, previous.id == current.id else { return }
+    @discardableResult
+    mutating func observe(previous: Mac?, current: Mac, now: Date) -> [JobEvent] {
+        guard let previous, previous.id == current.id else { return [] }
         var changes: [RecentChange] = []
         let id = current.id
+        decisions = decisions.filter { (0..<PollSchedule.staleAfter).contains(now.timeIntervalSince($0.value.at)) }
+        var mirrored = Set<String>()
+        let alerts = JobEvent.changes(from: previous, to: current).filter { alert in
+            let ref = alert.target
+            guard ref.agentProof == nil, ref.identity?.isEmpty == false,
+                  let job = current.jobs.first(where: { $0.id == ref.id }) else { return true }
+            let key = Decision(target: ref, phase: job.phase, hold: job.hold, kind: job.escalation, round: job.round)
+            if let recent = decisions[key], recent.host != id {
+                mirrored.insert(ref.id)
+                return false
+            }
+            decisions[key] = (id, now)
+            return true
+        }
         let healthy = current.herdrError == nil && previous.herdrError == nil
         if (current.herdrError == nil) != (previous.herdrError == nil) {
             changes.append(RecentChange(host: id, subject: .mac, name: "",
@@ -144,17 +171,19 @@ struct RecentActivity {
         }
         for job in current.jobs {
             guard let old = previous.jobs.first(where: { $0.id == job.id }),
-                  old.identity == job.identity, old.repo == job.repo else { continue }
+                  JobReference(old) == JobReference(job) else { continue }
             func record(_ message: String) {
-                changes.append(RecentChange(host: id, subject: .job(id: job.id, identity: job.identity, repo: job.repo),
+                changes.append(RecentChange(host: id, subject: .job(JobReference(job)),
                                             name: job.issue.isEmpty ? job.heading : job.issue, message: message, at: now))
             }
             if healthy && !previous.recordError && !current.recordError && (old.drift == true) != (job.drift == true) {
                 record(job.drift == true ? "Agent mismatch" : "Mismatch cleared")
             }
             guard old.live && job.live && current.source == "live" && previous.source == "live" else { continue }
-            if old.phase != job.phase { record("\(old.phaseName) → \(job.phaseName)") }
-            if !job.finished && job.hold != old.hold && !job.hold.isEmpty { record("Decision needed") }
+            if !mirrored.contains(job.id) {
+                if old.phase != job.phase { record("\(old.phaseName) → \(job.phaseName)") }
+                else if !job.finished && job.hold != old.hold && !job.hold.isEmpty { record("Decision needed") }
+            }
             if job.ci == "fail" && old.ci != "fail" && !old.ci.isEmpty { record("CI failed") }
             if job.ci == "pass" && old.ci == "fail" { record("CI recovered") }
         }
@@ -167,5 +196,6 @@ struct RecentActivity {
             }
         }
         add(changes)
+        return alerts
     }
 }

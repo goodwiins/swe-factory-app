@@ -103,9 +103,10 @@ struct ModelTests {
         precondition(JobEvent.changes(from: nil, to: done).isEmpty)
         precondition(JobEvent.changes(from: b, to: host("b", [first], [agent("done","replaced")])).isEmpty)
         precondition(JobEvent.changes(from: b, to: host("b", [first], [agent("blocked")])).count == 1)
-        let escalation = host("b", [job(1, "escalated", live: true)])
+        let escalation = host("b", [job(1, "escalated", live: true, repo: "demo")])
         precondition(JobEvent.changes(from: b, to: escalation).map(\.message) == ["Decision needed"])
-        precondition(JobEvent.changes(from: b, to: host("b", [job(1, "escalated")])).isEmpty)
+        precondition(JobEvent.changes(from: b, to: host("b", [job(1, "escalated", repo: "demo")])).isEmpty)
+        precondition(JobEvent.changes(from: b, to: host("b", [job(1, "escalated", live: true, repo: "other")])).isEmpty)
     }
 
     static func main() throws {

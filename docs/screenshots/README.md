@@ -26,6 +26,18 @@ Filter by repository, phase, checks or activity. The selected repository has thr
 
 [![Filtered jobs with a failed export check](filters.png)](filters.png)
 
+### Pin and group jobs
+
+Group the list by Mac, repository or priority. A pinned job stays above the groups. Here the Mac mini is running checks on DEV-215.
+
+[![A pinned review followed by jobs grouped by Mac](triage.png)](triage.png)
+
+### Snooze an alert
+
+Snoozing moves DEV-214 below the two items that still need attention. Choose **Unsnooze** to bring it back. Use **⌥⌘]** and **⌥⌘[** to step through the current items. Pins and snoozes clear when you quit.
+
+[![Two current items and a snoozed export check with an Unsnooze button](snoozed.png)](snoozed.png)
+
 ### Review history
 
 Expand review history to fetch the selected job's review rounds from its Mac. The dashboard reports the recorded verdict and flags file disagreements.
@@ -43,6 +55,12 @@ Expand a policy or defect escalation for its recorded explanation. Use the Facto
 The filled bell indicates that notifications are enabled. Alerts use the Mac name and issue ID when available.
 
 [![Active Jobs toolbar with the alerts bell enabled](alerts.png)](alerts.png)
+
+### Recent activity
+
+Open the clock arrow to see the last 48 changes observed while the app is running. Select a change to inspect its Mac, job or agent. Herdr keeps its current focus.
+
+[![Changes on two Macs including a blocked agent and a reconnection](recent.png)](recent.png)
 
 ### Offline jobs
 
@@ -81,6 +99,18 @@ Choose a Mac above the list, then search by title, issue, repository, PR number,
 Find a pane by its name, runtime, workspace and host. Selecting a linked agent shows the corresponding Factory job below it.
 
 [![Codex and Claude Code panes from both Macs with a working Codex pane selected](agents.png)](agents.png)
+
+### Agent activity
+
+Search for `checks mini` to find the agent running checks on the Mac mini. **Seen for** measures how long the app has observed that state. The linked Factory job is in review.
+
+[![A Claude Code agent running checks on the Mac mini](activity.png)](activity.png)
+
+### Last seen
+
+The MacBook Pro has disconnected. Its three agents remain available for inspection under **Last seen**. The sidebar counts only the three live agents on the mini.
+
+[![Three live agents and three offline agents with the focus action disabled](last-seen.png)](last-seen.png)
 
 ### Blocked
 
@@ -130,7 +160,7 @@ Enter a trusted SSH alias or user@address. To use Thunderbolt, choose a destinat
 
 Check the connection row to confirm the return route. Memory and agents belong to the selected machine. **Disconnect Mac** forgets the connection and leaves the agents running.
 
-[![MacBook Pro on Thunderbolt with its own memory reading and four Herdr agents](macs.png)](macs.png)
+[![MacBook Pro on Thunderbolt with its own memory reading and three Herdr agents](macs.png)](macs.png)
 
 ## Shared jobs
 

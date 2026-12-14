@@ -28,7 +28,7 @@ Factory installation adds jobs and job-to-agent matching.
 
 ## Screenshots
 
-[Explore all 24 screenshots](docs/screenshots/README.md) of the native app with sample data.
+[Explore all 29 screenshots](docs/screenshots/README.md) of the native app with sample data.
 
 [![Active Jobs board with working, attention, waiting and unconfirmed lanes](docs/screenshots/board.png)](docs/screenshots/README.md#kanban-board)
 
@@ -130,7 +130,9 @@ activity. Select a card to return to its inspector.
 - Select the **bell** to opt in to macOS notifications for linked agents finishing
   or needing input, new escalations and changed holds. Leave the window open.
   The app compares consecutive readings, so opening the app or reconnecting a Mac
-  does not replay old alerts. Selecting an alert opens its job on the reporting Mac.
+  does not replay old alerts. When two Macs report the same decision for a
+  verified shared job within 45 seconds, the app alerts once. Selecting an alert
+  checks the job and any linked session against the reporting Mac's latest reading.
 
 ## Jobs and agents
 

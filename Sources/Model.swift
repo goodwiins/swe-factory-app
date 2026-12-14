@@ -19,7 +19,8 @@ struct Job: Decodable, Identifiable {
 
     func agrees(with other: Job) -> Bool {
         phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
-        ci == other.ci && pr == other.pr && lease == other.lease && drift == other.drift
+        ci == other.ci && pr == other.pr && lease == other.lease && drift == other.drift &&
+        reasons == other.reasons
     }
 }
 

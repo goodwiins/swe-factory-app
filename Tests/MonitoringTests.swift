@@ -7,6 +7,7 @@ struct MonitoringTests {
     static func main() {
         retries()
         activity()
+        mirroredAlerts()
         triage()
         print("Per-Mac freshness, retries, activity, navigation, grouping and snoozes passed")
     }
@@ -45,18 +46,21 @@ struct MonitoringTests {
         precondition(schedule.begin("paused", now: wake, force: false) != nil)
     }
 
-    static func job(_ state: String, repo: String = "search", identity: String? = "copy") -> Job {
-        Job(id: "job", title: "Update exports", issue: "DEV-214", repo: repo, phase: "pr-open",
+    static func job(_ state: String, repo: String = "search", identity: String? = "copy", phase: String = "pr-open") -> Job {
+        Job(id: "job", title: "Update exports", issue: "DEV-214", repo: repo, phase: phase,
             hold: "", home: "", lease: "other", ci: state, pr: 87, round: 1,
             prURL: nil, issueURL: nil, record: nil, live: true, drift: nil, identity: identity, updatedAt: nil)
     }
 
     static func mac(_ name: String, _ status: String = "working", proof: String = "same",
-                    ci: String = "pass", error: String? = nil, identity: String? = "copy") -> Mac {
+                    ci: String = "pass", error: String? = nil, identity: String? = "copy", phase: String = "pr-open",
+                    source: String = "live", kind: String? = nil) -> Mac {
         let a = Agent(id: "w1:p1", name: "Carter", kind: "Claude", status: status,
                       workspace: "exports", proof: proof, job: "job", focused: false)
-        return Mac(id: name, host: name, chip: "", link: "", source: "live", ram: 0, free: nil,
-                   jobs: [job(ci, identity: identity)], agents: error == nil ? [a] : [],
+        var record = job(ci, identity: identity, phase: phase)
+        record.escalation = kind
+        return Mac(id: name, host: name, chip: "", link: "", source: source, ram: 0, free: nil,
+                   jobs: [record], agents: error == nil ? [a] : [],
                    projects: [], herdrError: error, recordError: false)
     }
 
@@ -107,6 +111,31 @@ struct MonitoringTests {
         precondition(log.events.count == RecentActivity.limit)
         log.remove("mini")
         precondition(log.events.isEmpty)
+    }
+
+    static func mirroredAlerts() {
+        let mini = mac("mini", phase: "escalated")
+        let laptop = mac("laptop", phase: "escalated")
+        var log = RecentActivity()
+        let first = log.observe(previous: mac("mini"), current: mini, now: now)
+        let repeated = log.observe(previous: mac("laptop"), current: laptop, now: now.addingTimeInterval(2))
+        precondition(first.count == 1 && repeated.isEmpty)
+        precondition(log.events.count == 1, "Mirrored escalation was recorded twice")
+        let other = mac("laptop", phase: "escalated", kind: "POLICY")
+        precondition(Item.combined([mini, other]).filter { !$0.isAgent }.count == 2)
+        precondition(log.observe(previous: mac("laptop"), current: other, now: now.addingTimeInterval(3)).count == 1)
+        precondition(log.observe(previous: mac("laptop"), current: laptop, now: now.addingTimeInterval(45)).count == 1)
+        let single = mac("solo", identity: nil, phase: "escalated")
+        precondition(log.observe(previous: mac("solo", identity: nil), current: single, now: now.addingTimeInterval(46)).count == 1)
+        precondition(JobEvent.changes(from: mac("mini", source: "loading"), to: mini).isEmpty)
+        precondition(!first[0].target.matches(Item.all(mac("mini", identity: "reused"))[0]))
+        let finished = mac("mini", "done")
+        let alert = JobEvent.changes(from: mac("mini"), to: finished)[0]
+        let data = try! JSONEncoder().encode(alert.target)
+        let target = try! JSONDecoder().decode(JobReference.self, from: data)
+        precondition(target.matches(Item.all(finished)[0]))
+        precondition(!target.matches(Item.all(mac("mini", "done", proof: "new pane"))[0]))
+        precondition(!target.matches(Item.all(mac("mini", error: "Disconnected"))[0]))
     }
 
     static func triage() {
