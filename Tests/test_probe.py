@@ -67,6 +67,40 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(data["agents"][0]["job"], JOB)
         self.assertEqual(data["jobs"][0]["record"], NAME)
 
+    def test_identity_matches_across_sources_without_exposing_cache_fields_or_writing(self):
+        cache = dict(linear="DEV-42", branch="feature/private-name", created="2026-12-14T10:00:00",
+                     phase="blocked", updated_at=1797242400)
+        path = self.put("jobs/" + JOB + "/job.json", {"id": JOB, "cache": cache})
+        before = (path.stat().st_mtime_ns, path.read_bytes())
+        offline = probe.snapshot()["jobs"][0]
+        row = dict(id=JOB, group="cached", linear="DEV-42", repo="example", phase="merged", live=True)
+        with patch.object(probe, "dashboard", return_value=dict(source="live", rows=[row])):
+            live = probe.snapshot()["jobs"][0]
+        self.assertRegex(live["identity"], r"^[a-f0-9]{64}$")
+        self.assertEqual(offline["identity"], live["identity"])
+        self.assertEqual(offline["updatedAt"], cache["updated_at"])
+        self.assertEqual(live["phase"], "merged")
+        self.assertNotIn("private-name", json.dumps([offline, live]))
+        self.assertEqual(before, (path.stat().st_mtime_ns, path.read_bytes()))
+
+    def test_identity_requires_complete_unambiguous_evidence(self):
+        cache = dict(linear="DEV-42", branch="topic", created="2026-12-14T10:00:00")
+        def identity(**changes):
+            self.put("jobs/" + JOB + "/job.json", {"cache": dict(cache, **changes)})
+            return probe.snapshot()["jobs"][0].get("identity")
+        original = identity()
+        self.assertTrue(original)
+        for changes in (dict(branch="other"), dict(created="2026-12-14T10:00:01"), dict(linear="DEV-1")):
+            self.assertNotEqual(original, identity(**changes))
+        for changes in (dict(branch=""), dict(branch=[]), dict(created=None), dict(created="invalid"),
+                        dict(linear=""), dict(linear="invalid"), dict(id="different")):
+            self.assertIsNone(identity(**changes))
+        self.assertEqual(probe.snapshot()["jobs"][0]["issue"], "DEV-42")
+        self.put("jobs/" + JOB + "/job.json", {"cache": cache})
+        for row in (dict(linear="DEV-43"), dict(linear="DEV-42", group="live-only")):
+            with patch.object(probe, "dashboard", return_value=dict(source="live", rows=[dict(row, id=JOB)])):
+                self.assertIsNone(probe.snapshot()["jobs"][0].get("identity"))
+
     def test_loopback_dashboard_contract(self):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):

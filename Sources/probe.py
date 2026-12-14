@@ -3,6 +3,7 @@
 Keep this standalone for the system Python on the other Mac. No daemon, no
 terminal reads, no Factory writes. The dashboard owns live jobs and PR checks.
 """
+import datetime
 import hashlib
 import http.client
 import json
@@ -115,13 +116,44 @@ def dashboard(port=9417):
     return None
 
 
+def job_cache(job):
+    doc = read_record("jobs", job, "job.json") or {}
+    cache = doc.get("cache")
+    if not isinstance(cache, dict):
+        return {}
+    if doc.get("id", job) != job or cache.get("id", job) != job:
+        # Keep the per-Mac reading but withhold evidence for cross-Mac matching.
+        return dict(cache, branch=None)
+    return cache
+
+
 def cached_rows():
     for job in names("jobs"):
         if JOB.fullmatch(job):
-            doc = read_record("jobs", job, "job.json") or {}
-            cache = doc.get("cache")
-            if isinstance(cache, dict) and cache:
+            cache = job_cache(job)
+            if cache:
                 yield dict(cache, id=job, title=cache.get("pr_title") or cache.get("request"))
+
+
+def shared_identity(row, source, issue):
+    # Dashboard rows omit branch and creation time. Read only this Mac's
+    # corresponding cache, and never put the branch into the snapshot.
+    if not issue or row.get("group") == "live-only" or row.get("linear") != issue:
+        return None, None
+    cache = row if source == "offline" else job_cache(row["id"])
+    branch, created = cache.get("branch"), cache.get("created")
+    if (cache.get("linear") != issue or not isinstance(branch, str) or not branch.strip()
+            or not isinstance(created, str) or "T" not in created
+            or (cache.get("repo") and row.get("repo") and cache["repo"] != row["repo"])):
+        return None, None
+    try:
+        datetime.datetime.fromisoformat(created.replace("Z", "+00:00"))
+    except ValueError:
+        return None, None
+    fields = [row["id"], issue, branch, created]
+    identity = hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+    updated = cache.get("updated_at")
+    return identity, updated if type(updated) is int and 0 < updated < 2**63 else None
 
 
 def job_row(row, source):
@@ -137,7 +169,9 @@ def job_row(row, source):
     url = text(row.get("pr_url"), 220)
     valid = pr and source != "offline" and re.fullmatch(
         r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9._-]*/pull/" + str(pr), url)
+    identity, updated = shared_identity(row, source, issue)
     return dict(id=row["id"], title=text(row.get("title")), phase=text(row.get("phase")) or "unknown",
+                identity=identity, updatedAt=updated,
                 repo=text(row.get("repo")), issue=issue, issueURL=linear_url if linked else None,
                 pr=pr, prURL=url if valid else None, ci=text(ci), round=number(row.get("round")),
                 hold=text(row.get("hold"), 320), home=text(row.get("home")),

@@ -17,7 +17,7 @@ final class Fleet: ObservableObject {
     var visible: [Mac] {
         targets.filter { scope == nil || scope == $0 }.compactMap { machines[$0] }
     }
-    var items: [Item] { visible.flatMap(Item.all) }
+    var items: [Item] { Item.combined(visible, disconnected: Set(errors.keys)) }
     var filtered: [Item] {
         items.filter { $0.belongs(to: page) && (query.isEmpty || $0.search.localizedCaseInsensitiveContains(query)) }
             .sorted {

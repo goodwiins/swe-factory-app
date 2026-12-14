@@ -166,6 +166,10 @@ struct Inspector: View {
             if !job.ci.isEmpty { LabeledContent("PR checks") { Status(value: job.ci) } }
             if let record = job.record, item.agent == nil { LabeledContent("Recorded agent", value: record) }
             LabeledContent("Job source", value: fleet.errors[item.mac.id] == nil ? jobSource(job) : "Last reading")
+            if !item.otherCopies.isEmpty {
+                LabeledContent("Other copies", value: item.otherCopies.joined(separator: ", "))
+                    .help("Select a Mac in the filter to inspect its own copy of this job.")
+            }
         }
         if item.mac.id.isEmpty && item.mac.source != "offline",
            let url = URL(string: "http://127.0.0.1:9417/#/jobs/" + job.id) {

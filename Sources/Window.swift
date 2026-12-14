@@ -73,7 +73,8 @@ struct FactoryWindow: View {
                             ForEach(fleet.targets, id: \.self) { id in Text(fleet.label(id)).tag(Optional(id)) }
                         }.pickerStyle(.menu).labelsHidden().fixedSize()
                         Spacer()
-                        Text("\(fleet.filtered.count) \(fleet.page.showsAgents ? "agent" : "job")\(fleet.filtered.count == 1 ? "" : "s")")
+                        let noun = fleet.page == .needs ? "item" : (fleet.page.showsAgents ? "agent" : "job")
+                        Text("\(fleet.filtered.count) \(noun)\(fleet.filtered.count == 1 ? "" : "s")")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 8)

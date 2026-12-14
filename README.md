@@ -52,10 +52,15 @@ destination without stopping work on it.
   at `http://127.0.0.1:9417/api/jobs`. The server stays bound to loopback.
   Start your existing dashboard on each Mac where you want live job state
   and PR checks. If it is unavailable, the reader falls back to local
-  job caches and session records. The app labels the source. The same job
-  reported by two Macs has two machine-specific entries in **All Macs**.
+  job caches and session records. The app labels the source.
+- **All Macs** counts a shared job once when its ID, Linear issue, branch
+  and creation time match. A live reading takes precedence. With only cached
+  data, the app uses the newest known update. Conflicting live states,
+  missing identity fields and ambiguous matches stay separate. **Other copies**
+  lists Macs with another copy. Select a Mac to inspect its original reading.
 - **Needs you** highlights holds, escalations, blocked jobs and agents,
-  failing checks, stale leases and unmatched session records. An offline
+  failing checks, stale leases and unmatched session records. A blocked
+  agent stays visible even when its job has finished on another Mac. An offline
   Herdr daemon does not establish that a workspace has gone away.
 - **All agents** includes unnamed Herdr panes. The app looks for the Herdr
   CLI at `~/.local/bin/herdr`, `/opt/homebrew/bin/herdr` or

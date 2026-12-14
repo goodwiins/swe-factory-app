@@ -6,10 +6,17 @@ struct Job: Decodable, Identifiable {
     let prURL, issueURL, record: String?
     let live: Bool
     let drift: Bool?
+    let identity: String?
+    let updatedAt: Int?
     var finished: Bool { ["closed", "merged", "abandoned"].contains(phase) }
     var needsHelp: Bool { !finished && (["blocked", "escalated"].contains(phase) || !hold.isEmpty || ci == "fail" || lease == "stale" || drift == true) }
     var heading: String { title.isEmpty ? id : title }
     var phaseName: String { phase == "pr-open" ? "PR open" : phase.capitalized }
+
+    func agrees(with other: Job) -> Bool {
+        phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
+        ci == other.ci && pr == other.pr && lease == other.lease && drift == other.drift
+    }
 }
 
 struct Agent: Decodable, Identifiable {
@@ -67,6 +74,8 @@ struct Item: Identifiable {
     let job: Job?
     let agent: Agent?
     let isAgent: Bool
+    let separateAlert: Bool
+    let otherCopies: [String]
     var id: String { mac.id + (isAgent ? "/agent/" + (agent?.id ?? "") : "/job/" + (job?.id ?? "")) }
     var attention: Bool { job?.needsHelp == true || agent?.status == "blocked" }
     var heading: String { isAgent ? agent?.heading ?? "" : job?.heading ?? "" }
@@ -77,7 +86,10 @@ struct Item: Identifiable {
     }
 
     func belongs(to section: SectionID) -> Bool {
-        if isAgent { return section == .agents || (section == .blocked && agent?.status == "blocked") }
+        if isAgent {
+            return section == .agents || (section == .blocked && agent?.status == "blocked") ||
+                (section == .needs && separateAlert)
+        }
         guard let job else { return false }
         switch section {
         case .queue: return !job.finished
@@ -88,12 +100,60 @@ struct Item: Identifiable {
         }
     }
 
+    static func combined(_ macs: [Mac], disconnected: Set<String> = []) -> [Item] {
+        guard macs.count > 1 else { return macs.flatMap(all) }
+        // The probe hashes the complete job identity. Never group by a label,
+        // ticket, or repo alone. Recompute from snapshots on every refresh.
+        typealias Copy = (host: String, name: String, job: Job)
+        var groups: [String: [Copy]] = [:]
+        for mac in macs {
+            for job in mac.jobs {
+                guard let key = job.identity, !key.isEmpty else { continue }
+                groups[key, default: []].append((mac.id, mac.name, job))
+            }
+        }
+        var hidden: [String: Set<String>] = [:]
+        var others: [String: [String]] = [:]
+        for (key, copies) in groups where copies.count > 1 {
+            let repos = Set(copies.map { $0.job.repo }.filter { !$0.isEmpty })
+            guard repos.count <= 1 else { continue }
+            // A retained reading after an SSH failure can still carry live=true.
+            var best = copies.filter { $0.job.live && !disconnected.contains($0.host) }
+            if best.isEmpty {
+                let times = copies.compactMap { $0.job.updatedAt }
+                if times.count == copies.count, let latest = times.max() {
+                    best = copies.filter { $0.job.updatedAt == latest }
+                } else {
+                    best = copies
+                }
+            }
+            guard let first = best.min(by: { $0.host < $1.host }) else { continue }
+            let agree = best.allSatisfy { $0.job.agrees(with: first.job) }
+            let keep = agree ? [first.host] : best.map(\.host)
+            for copy in copies where !keep.contains(copy.host) {
+                hidden[copy.host, default: []].insert(copy.job.id)
+                others[key, default: []].append(copy.name)
+            }
+        }
+        return macs.flatMap { rows(for: $0, excluding: hidden[$0.id] ?? [], others: others) }
+    }
+
     static func all(_ mac: Mac) -> [Item] {
-        let jobs = mac.jobs.map { job in
-            Item(mac: mac, job: job, agent: mac.agents.first { $0.job == job.id }, isAgent: false)
+        rows(for: mac, excluding: [], others: [:])
+    }
+
+    private static func rows(for mac: Mac, excluding hidden: Set<String>, others: [String: [String]]) -> [Item] {
+        let jobs = mac.jobs.compactMap { job -> Item? in
+            guard !hidden.contains(job.id) else { return nil }
+            return Item(mac: mac, job: job, agent: mac.agents.first { $0.job == job.id }, isAgent: false,
+                        separateAlert: false, otherCopies: others[job.identity ?? ""]?.sorted() ?? [])
         }
         let agents = mac.agents.map { a in
-            Item(mac: mac, job: mac.jobs.first { $0.id == a.job }, agent: a, isAgent: true)
+            // Keep focus proofs and blocked alerts on the Mac that owns the pane.
+            let linked = mac.jobs.first { $0.id == a.job }
+            let represented = linked.map { !$0.finished && !hidden.contains($0.id) } ?? false
+            return Item(mac: mac, job: linked, agent: a, isAgent: true,
+                        separateAlert: a.status == "blocked" && !represented, otherCopies: [])
         }
         return jobs + agents
     }
