@@ -78,8 +78,10 @@ class ProbeTest(unittest.TestCase):
             self.assertEqual(self.calls[-1], ("agent", "prompt", agent["id"], text))
             probe.control("rename", *args, "idle", "", "sample-review")
             self.assertEqual(self.calls[-1], ("agent", "rename", agent["id"], "sample-review"))
-            with self.assertRaises(RuntimeError):
-                probe.control("rename", *args, "idle", "", "FJOB-reserved")
+            for name in ("Review", "aB", "1review", "_review", "fjob-reserved", "a" * 33):
+                with self.subTest(name=name), self.assertRaises(RuntimeError):
+                    probe.control("rename", *args, "idle", "", name)
+            self.assertEqual(sum(call[:2] == ("agent", "rename") for call in self.calls), 1)
             raw["agent_status"] = "working"
             with self.assertRaisesRegex(RuntimeError, "state changed"):
                 probe.control("prompt", *args, "idle", "", text)
@@ -104,6 +106,17 @@ class ProbeTest(unittest.TestCase):
             self.assertFalse(managed["controlReady"])
             with self.assertRaisesRegex(RuntimeError, "Only independent"):
                 probe.selected_agent("Sample", managed["id"], managed["proof"])
+
+    def test_unreadable_ownership_disables_controls_and_launch(self):
+        with patch.object(probe, "read_record", return_value=None), \
+             patch.object(os, "lstat", side_effect=PermissionError), \
+             patch.object(probe, "hostname", return_value="Sample"):
+            self.assertEqual(probe.sessions(), ({}, True))
+            with self.assertRaisesRegex(RuntimeError, "ownership"):
+                probe.selected_agent("Sample", "wA:p1", "unused")
+            with self.assertRaisesRegex(RuntimeError, "ownership"):
+                probe.start("codex", "demo", NONCE, host="Sample")
+            self.assertFalse(self.calls)
 
     def test_herdr_only_capabilities_and_snapshot_privacy(self):
         self.agents.clear()

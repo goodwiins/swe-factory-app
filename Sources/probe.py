@@ -266,9 +266,16 @@ def herdr(*args, timeout=4):
 
 def sessions():
     doc = read_record("job-sessions.json")
-    if doc is None and not os.path.lexists(ROOT / "job-sessions.json"):
-        return {}, False
-    jobs = (doc or {}).get("jobs")
+    if doc is None:
+        # Herdr can run without Factory. Only a confirmed absence permits controls.
+        try:
+            os.lstat(ROOT / "job-sessions.json")
+        except FileNotFoundError:
+            return {}, False
+        except OSError:
+            return {}, True
+        return {}, True
+    jobs = doc.get("jobs")
     if not isinstance(jobs, dict) or doc.get("version") != 1:
         return {}, True
     records = {key: (entry["agent"], entry.get("workspace_id")) for key, entry in jobs.items()
@@ -448,7 +455,8 @@ def control(action, host, pane, proof, expected_state, sequence, value):
         args, message = ("prompt", pane, prompt_text(value)), "Task sent to Herdr."
     elif action == "interrupt" and state == "working" and value == "":
         args, message = ("send-keys", pane, "esc"), "Escape sent. The agent was not stopped."
-    elif action == "rename" and isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", value) and not value.casefold().startswith("fjob-"):
+    elif (action == "rename" and isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", value)
+          and not value.startswith("fjob-")):
         args, message = ("rename", pane, value), "Agent renamed in Herdr."
     else:
         raise RuntimeError("Action is unavailable for this agent, or the name is invalid.")
@@ -461,7 +469,7 @@ def start(kind, project, nonce, *, host=None, initial=""):
         raise RuntimeError("The target Mac changed. Refresh before trying again.")
     if initial != "":
         prompt_text(initial)
-    if host is not None and sessions()[1]:
+    if sessions()[1]:
         raise RuntimeError("Factory ownership could not be checked on this Mac.")
     if kind not in ("codex", "claude"):
         raise RuntimeError("Choose Codex or Claude Code.")

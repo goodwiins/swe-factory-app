@@ -28,8 +28,8 @@ struct AgentOperation: Identifiable {
         switch kind {
         case .prompt: !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= 8192
         case .interrupt: value.isEmpty
-        case .rename: value.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]{0,31}/) != nil
-            && !value.lowercased().hasPrefix("fjob-")
+        case .rename: value.wholeMatch(of: /[a-z][a-z0-9_-]{0,31}/) != nil
+            && !value.hasPrefix("fjob-")
         }
     }
 }
@@ -60,7 +60,7 @@ struct AgentOperationSheet: View {
                 Text("Sends Escape to the agent. It does not kill the process or stop its workspace.")
             case .rename:
                 TextField("New name", text: $value)
-                Text("Use up to 32 letters, digits, underscores or hyphens. Factory agents cannot be renamed.")
+                Text("Start with a lowercase letter. Use up to 32 lowercase letters, digits, underscores or hyphens. Factory reserves the fjob- prefix.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if expired || !current {
