@@ -41,8 +41,14 @@ struct QueueControls: View {
                     Picker("Sort jobs", selection: $fleet.filters.order) {
                         ForEach(QueueOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.inline)
+                    if !fleet.board {
+                        Divider()
+                        Picker("Group by", selection: $fleet.grouping) {
+                            ForEach(QueueGrouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                    }
                 } label: { Label("Sort", systemImage: "arrow.up.arrow.down") }
-                .fixedSize().help("Sort by \(fleet.filters.order.rawValue.lowercased())")
+                .fixedSize().help("Sort and group jobs")
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).labelStyle(.iconOnly)
             .font(.callout)
@@ -73,6 +79,7 @@ struct JobBoard: View {
     @EnvironmentObject var fleet: Fleet
     var body: some View {
         let rows = fleet.filtered
+        let lanes = JobLane.allCases.filter { $0 != .snoozed || rows.contains { $0.lane == .snoozed } }
         VStack(spacing: 0) {
             HStack {
                 Picker("Mac", selection: $fleet.scope) {
@@ -89,9 +96,9 @@ struct JobBoard: View {
             GeometryReader { canvas in
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 12) {
-                        ForEach(JobLane.allCases, id: \.self) { lane in
+                        ForEach(lanes, id: \.self) { lane in
                             column(lane, rows: rows.filter { $0.lane == lane })
-                                .frame(width: max(232, (canvas.size.width - 68) / 4))
+                                .frame(width: max(232, (canvas.size.width - 20) / CGFloat(lanes.count) - 12))
                         }
                     }.padding(.horizontal, 16)
                 }
@@ -123,6 +130,7 @@ struct JobBoard: View {
                                 .background(.background, in: RoundedRectangle(cornerRadius: 10))
                                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator.opacity(0.35)))
                         }.buttonStyle(.plain)
+                        .contextMenu { TriageActions(item: item) }
                     }
                 }.padding(.bottom, 14)
             }

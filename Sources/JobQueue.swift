@@ -29,20 +29,31 @@ func elapsed(_ seconds: Int) -> String {
     return "\(seconds / 86400)d"
 }
 
+enum AttentionReason: Equatable {
+    case decision(String?), blocked([String]), hold, failedChecks, staleLease, mismatch, agentBlocked
+
+    var label: String {
+        switch self {
+        case let .decision(kind): kind.flatMap { $0.isEmpty ? nil : "\($0.capitalized) decision" } ?? "Escalated"
+        case let .blocked(jobs): jobs.isEmpty ? "Blocked" : "Waiting on \(jobs.count) job\(jobs.count == 1 ? "" : "s")"
+        case .hold: "On hold"
+        case .failedChecks: "CI failed"
+        case .staleLease: "Stale lease"
+        case .mismatch: "Agent mismatch"
+        case .agentBlocked: "Agent blocked"
+        }
+    }
+}
+
 extension Job {
-    var reasons: [String] {
-        var values = [String]()
-        if phase == "escalated" {
-            values.append(escalation.flatMap { $0.isEmpty ? nil : "\($0.capitalized) decision" } ?? "Escalated")
-        }
-        if phase == "blocked" {
-            let count = dependencies?.count ?? 0
-            values.append(count == 0 ? "Blocked" : "Waiting on \(count) job\(count == 1 ? "" : "s")")
-        }
-        if !hold.isEmpty { values.append("On hold") }
-        if ci == "fail" { values.append("CI failed") }
-        if lease == "stale" { values.append("Stale lease") }
-        if drift == true { values.append("Agent mismatch") }
+    var reasons: [AttentionReason] {
+        var values = [AttentionReason]()
+        if phase == "escalated" { values.append(.decision(escalation)) }
+        if phase == "blocked" { values.append(.blocked(dependencies?.map(\.job).sorted() ?? [])) }
+        if !hold.isEmpty { values.append(.hold) }
+        if ci == "fail" { values.append(.failedChecks) }
+        if lease == "stale" { values.append(.staleLease) }
+        if drift == true { values.append(.mismatch) }
         return values
     }
     var roundLabel: String? {
@@ -53,11 +64,10 @@ extension Job {
 
 extension Mac {
     mutating func trackActivity(since previous: Mac?, now: Date) {
+        let priorAgents = previous?.id == id && previous?.herdrError == nil ? previous?.agents : nil
         for index in agents.indices {
             let current = agents[index]
-            let prior = previous?.agents.first {
-                $0.id == current.id && $0.proof == current.proof && $0.status == current.status
-            }
+            let prior = priorAgents?.first { current.sameObservation(as: $0) }
             agents[index].observedSince = prior?.observedSince ?? now
         }
     }
@@ -69,22 +79,25 @@ enum Activity: String, CaseIterable {
 
 enum JobLane: String, CaseIterable {
     case working = "Working now", needs = "Needs you", waiting = "Waiting", unknown = "Unconfirmed"
+    case snoozed = "Snoozed"
     var icon: String {
         switch self {
         case .working: "waveform"
         case .needs: "hand.raised"
         case .waiting: "clock"
         case .unknown: "questionmark.circle"
+        case .snoozed: "clock.badge"
         }
     }
 }
 
 extension Item {
-    var reasons: [String] {
+    var attentionReasons: [AttentionReason] {
         var values = job?.reasons ?? []
-        if agent?.status == "blocked" { values.append("Agent blocked") }
+        if agent?.status == "blocked" { values.append(.agentBlocked) }
         return values
     }
+    var reasons: [String] { attentionReasons.map(\.label) }
     var activity: Activity {
         if !otherWorkers.isEmpty { return .working }
         if offline { return .offline }
@@ -96,6 +109,7 @@ extension Item {
         }
     }
     var lane: JobLane {
+        if snoozedUntil != nil { return .snoozed }
         if activity == .working { return .working }
         if activity == .offline { return .unknown }
         if attention { return .needs }

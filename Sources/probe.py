@@ -14,6 +14,7 @@ import socket
 import stat
 import subprocess
 import sys
+import unicodedata
 
 ROOT = Path.home() / ".claude/factory"
 HERDR = next((str(p) for p in (Path.home() / ".local/bin/herdr", Path("/opt/homebrew/bin/herdr"),
@@ -271,6 +272,20 @@ def sessions():
     return records, len(records) != len(jobs)
 
 
+def activity_fields(agent, state):
+    # Only the current integration label is for display. Keep free-form terminal
+    # titles, historical labels, session references and token maps out of Swift.
+    labels = agent.get("state_labels")
+    label = labels.get(state) if isinstance(labels, dict) else None
+    if isinstance(label, str):
+        label = text("".join(c for c in label[:512]
+                             if c.isspace() or not unicodedata.category(c).startswith("C")), 80)
+    seq = agent.get("state_change_seq")
+    return dict(activityLabel=label if isinstance(label, str) and label else None,
+                changeSequence=seq if type(seq) is int and 0 < seq < 2**64 else None,
+                launchPending=agent.get("launch_pending") is True)
+
+
 def inventory(records):
     raw = herdr("agent", "list").get("agents")
     spaces = herdr("workspace", "list").get("workspaces")
@@ -306,7 +321,8 @@ def inventory(records):
         identity = [pane, wid, label, name, kind, a.get("terminal_id"), reference, job]
         proof = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         agents.append(dict(id=pane, name=name, kind=kind or "Agent", status=state,
-                           workspace=label or wid, job=job, proof=proof, focused=a.get("focused") is True))
+                           workspace=label or wid, job=job, proof=proof, focused=a.get("focused") is True,
+                           **activity_fields(a, state)))
     return agents
 
 

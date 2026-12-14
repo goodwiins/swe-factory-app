@@ -71,10 +71,37 @@ The first build downloads [Sparkle](https://sparkle-project.org/) and checks its
 
 The app sends its reader over SSH stdin on each poll. It installs no service
 on the other Mac. Each destination needs `/usr/bin/python3` and the tools
-for the features you use. The local and remote Macs are polled independently
-every 15 seconds while the window is open. A failed poll retains the previous
-reading and disables actions for that Mac. **Disconnect Mac** removes the
-destination without stopping work on it.
+for the features you use. Each healthy Mac refreshes independently every
+15 seconds while the window is open. After a failed poll the app keeps the
+previous reading, disables actions on that Mac and backs off remote retries
+up to two minutes. Wake, network recovery and manual refresh bypass the wait.
+**Disconnect Mac** removes the destination without stopping work on it.
+
+## Monitoring and triage
+
+- Each Mac in the sidebar shows its own RAM, free memory estimate and live
+  working and blocked counts. Select it for the connection, dashboard source,
+  Herdr availability and last reading. Offline agents remain inspectable
+  under **Last seen**. The agent and **Needs you** badges exclude offline readings.
+- Use the clock arrow in the toolbar for the last 48 changes across Macs.
+  Select an entry to inspect the original job, agent or Mac. The app checks
+  the current identity first and leaves Herdr focus alone. Only changes seen
+  between consecutive readings are available. Brief transitions can be missed.
+- In **Active jobs**, use the sort menu to group the list by priority, Mac or
+  repository. Choose **Pin** in the inspector or the row menu to keep a job
+  at the top. A shared job can keep its selection across Macs when exactly
+  one copy matches its full identity and repository.
+- **Snooze** moves a current alert to **Snoozed** for 15 minutes, one hour
+  or four hours. A change in the underlying alert or a break in polling ends
+  the snooze. Use **Unsnooze** to bring it back earlier. Pins, snoozes and
+  recent activity stay in memory and disappear on quit. They leave Factory
+  decisions, leases and Herdr state unchanged.
+- Use **⌥⌘]** and **⌥⌘[** to step through current unsnoozed items in
+  **Needs you**. Search accepts words in any order, such as `mini claude #87`.
+  The agent sort menu offers priority, recent activity and name. **Seen for**
+  measures how long the app has observed the current status. An optional
+  activity label comes from Herdr metadata. The reader does not request
+  terminal contents.
 
 ## Active jobs
 
@@ -96,7 +123,7 @@ activity. Select a card to return to its inspector.
   human-facing section of the local decision file. The local file may be older
   than the live phase. Sensitive decisions stay in the owner session. No action
   in the board approves, retries or moves a job.
-- A failed refresh or a reading older than 45 seconds marks the Mac offline.
+- A failed refresh or a reading at least 45 seconds old marks the Mac offline.
   Its last snapshot remains visible, agent actions turn off and its workers stop
   contributing to live counts. Herdr status duration starts when the app observes
   that state and resets after a gap. Job change times come from the local record.

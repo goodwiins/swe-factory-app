@@ -35,6 +35,9 @@ struct ItemRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
+                if item.pinned {
+                    Image(systemName: "pin.fill").foregroundStyle(.tint).accessibilityLabel("Pinned")
+                }
                 if item.isAgent, let a = item.agent {
                     Status(value: item.offline ? "offline" : a.status)
                 } else if let job = item.job {
@@ -67,6 +70,22 @@ struct ItemRow: View {
                     }
                 }
             }.font(.callout).lineLimit(1)
+            if !item.offline, let agent = item.agent, item.isAgent || item.otherWorkers.isEmpty {
+                HStack(spacing: 6) {
+                    if let detail = agent.activityDetail {
+                        Text(detail).lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    if let since = agent.observedSince, agent.status != "unknown" {
+                        Text("Seen for \(since, style: .relative)").fixedSize()
+                            .help("Time since this app first saw the agent in its current state")
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+            if let until = item.snoozedUntil {
+                Label("Snoozed until \(until, style: .time)", systemImage: "clock")
+                    .foregroundStyle(.secondary).font(.caption)
+            }
             if item.attention {
                 Label(item.reasons.joined(separator: " · "), systemImage: "exclamationmark.circle.fill")
                     .lineLimit(2).foregroundStyle(.orange).font(.caption.weight(.medium))
@@ -101,7 +120,10 @@ struct Inspector: View {
                     Label(fleet.errors[item.mac.id] ?? "Waiting for a fresh reading.", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
                     if let date = fleet.updated[item.mac.id] { Text("Last reading \(date, style: .relative) ago") }
                 }
-                Text(item.heading).font(.title.bold()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(item.heading).font(.title.bold()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    HStack { TriageActions(item: item) }.controlSize(.small)
+                }
                 if item.isAgent, let agent = item.agent { agentBlock(agent) }
                 if let job = item.job {
                     if item.isAgent {
@@ -137,7 +159,10 @@ struct Inspector: View {
                     Spacer()
                     Status(value: item.offline ? "Last seen · \(agent.status)" : agent.status)
                 }
-                if let since = agent.observedSince, !item.offline {
+                if let detail = agent.activityDetail, !item.offline {
+                    Text(detail).font(.callout).textSelection(.enabled)
+                }
+                if let since = agent.observedSince, !item.offline, agent.status != "unknown" {
                     Text("Observed \(agent.status) for \(since, style: .relative)").font(.caption).foregroundStyle(.secondary)
                 }
                 Divider()

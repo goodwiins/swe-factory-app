@@ -196,6 +196,24 @@ class ProbeTest(unittest.TestCase):
         self.assertTrue(probe.snapshot()["jobs"][0]["drift"])
         self.assertTrue(all(a["job"] is None for a in probe.snapshot()["agents"]))
 
+    def test_activity_is_bounded_and_does_not_change_focus_proof(self):
+        original = probe.snapshot()["agents"][0]["proof"]
+        self.agents[0].update(state_labels={"working": "  Checking\n\u202eCI\x00   " + "x" * 100, "done": "hidden"},
+                              state_change_seq=2**64 - 1, launch_pending=True,
+                              terminal_title="hidden", tokens={"anything": "hidden"})
+        agent = probe.snapshot()["agents"][0]
+        self.assertEqual(agent["activityLabel"], "Checking CI " + "x" * 68)
+        self.assertEqual(agent["changeSequence"], 2**64 - 1)
+        self.assertTrue(agent["launchPending"])
+        self.assertNotIn("hidden", json.dumps(agent))
+        self.assertEqual(original, agent["proof"])
+        for seq in (True, -1, 0, 2**64, "1"):
+            self.agents[0].update(state_change_seq=seq, state_labels={"working": ["bad"]}, launch_pending="true")
+            item = probe.snapshot()["agents"][0]
+            self.assertIsNone(item["activityLabel"])
+            self.assertIsNone(item["changeSequence"])
+            self.assertFalse(item["launchPending"])
+
     def test_focus_rechecks_and_accepts_state_change(self):
         proof = probe.snapshot()["agents"][0]["proof"]
         self.agents[0]["agent_status"] = "done"

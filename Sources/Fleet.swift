@@ -1,6 +1,7 @@
 import SwiftUI
 import Sparkle
 import UserNotifications
+import Network
 
 @MainActor
 final class Fleet: NSObject, ObservableObject {
@@ -8,10 +9,13 @@ final class Fleet: NSObject, ObservableObject {
     @Published var machines: [String: Mac] = [:]
     @Published var errors: [String: String] = [:]
     @Published var updated: [String: Date] = [:]
-    @Published var loading: Set<String> = []
+    @Published private var schedule = PollSchedule()
+    var loading: Set<String> { schedule.loading }
     @Published var acting: Set<String> = []
     @Published var notice: String?
-    @Published var scope: String? = nil
+    @Published var scope: String? = nil {
+        didSet { if oldValue != scope { rebuild() } }
+    }
     @Published var page: SectionID = .machines
     @Published var selection: String?
     @Published var query = ""
@@ -19,27 +23,90 @@ final class Fleet: NSObject, ObservableObject {
     @Published var board = false
     @Published var alertsEnabled = UserDefaults.standard.bool(forKey: "JobAlerts")
     @Published var requestingAlerts = false
-    private var pendingReads: [String: UUID] = [:]
+    @Published var grouping = QueueGrouping.none
+    @Published var agentOrder = AgentOrder.priority
+    @Published private(set) var items: [Item] = []
+    @Published private(set) var recent = RecentActivity()
+    private var marks = TriageMarks()
+    private var lastOffline = Set<String>()
 
     var offline: Set<String> {
-        Set(errors.keys).union(updated.compactMap { id, date in
-            Date().timeIntervalSince(date) > 45 ? id : nil
-        })
+        Set(errors.keys).union(PollSchedule.stale(updated, now: Date()))
     }
 
     var visible: [Mac] {
         targets.filter { scope == nil || scope == $0 }.compactMap { machines[$0] }
     }
-    var items: [Item] { Item.combined(visible, disconnected: offline) }
+    // Share one reconciled snapshot across badges, list, search and inspector.
+    private func rebuild() {
+        let previous = items.first { $0.id == selection }
+        let now = Date()
+        lastOffline = offline
+        items = Item.combined(visible, disconnected: lastOffline).map { row in
+            var item = row
+            item.pinned = row.job?.finished == false && marks.pinned(row)
+            item.snoozedUntil = marks.until(row, now: now)
+            return item
+        }
+        if let previous, let replacement = previous.replacement(in: items), replacement != selection {
+            selection = replacement
+        }
+    }
+
+    func togglePin(_ row: Item) {
+        marks.togglePin(row)
+        rebuild()
+    }
+
+    func snooze(_ row: Item, minutes: Int?) {
+        marks.snooze(row, until: minutes.map { Date().addingTimeInterval(Double($0) * 60) })
+        rebuild()
+    }
+
     var openJobs: [Item] { items.filter { $0.belongs(to: .queue) } }
-    var filtered: [Item] {
-        let results = items.filter { $0.belongs(to: page) && (query.isEmpty || $0.search.localizedCaseInsensitiveContains(query)) }
-        if page == .queue { return filters.apply(results) }
-        return results.sorted {
+
+    var sections: [RowSection] {
+        var rows = items.filter { $0.belongs(to: page) && $0.matches(query) }
+        if page == .queue {
+            rows = filters.apply(rows)
+        } else if page.showsAgents {
+            rows.sort(by: agentOrder.precedes)
+        } else {
+            rows.sort {
                 if $0.attention != $1.attention { return $0.attention }
-                if $0.isAgent { return $0.heading.localizedStandardCompare($1.heading) == .orderedAscending }
-                return ($0.job?.id ?? "") > ($1.job?.id ?? "")
+                if $0.job?.id != $1.job?.id { return ($0.job?.id ?? "") > ($1.job?.id ?? "") }
+                return $0.id < $1.id
             }
+        }
+        return RowSection.sections(rows, grouping: page == .queue && !board ? grouping : .none,
+                                   separateOffline: page == .needs || page.showsAgents)
+    }
+    var filtered: [Item] { sections.flatMap(\.items) }
+
+    func navigateAttention(forward: Bool) {
+        if page != .needs { select(.needs) }
+        guard let next = RowSection.nextAttention(in: filtered, after: selection, forward: forward) else {
+            notice = "No current, unsnoozed items need attention in this view."
+            return
+        }
+        selection = next
+    }
+
+    func inspect(_ change: RecentChange) {
+        guard targets.contains(change.host) else { return }
+        if change.subject == .mac {
+            scope = change.host
+            select(.machines)
+            return
+        }
+        guard !offline.contains(change.host), let mac = machines[change.host],
+              let item = change.resolve(in: mac) else {
+            notice = "The original item is unavailable on \(label(change.host))."
+            return
+        }
+        scope = change.host
+        select(item.isAgent ? .agents : (item.job?.finished == true ? .history : .queue))
+        selection = item.id
     }
 
     func select(_ section: SectionID) {
@@ -73,18 +140,20 @@ final class Fleet: NSObject, ObservableObject {
         guard Probe.valid(target), !targets.contains(target) else { return }
         targets.append(target)
         save()
-        refresh()
+        refresh(only: target)
     }
 
     func remove(_ target: String) {
         guard !target.isEmpty else { return }
         targets.removeAll { $0 == target }
-        pendingReads[target] = nil
-        loading.remove(target)
+        schedule.remove(target)
+        recent.remove(target)
+        marks.forget(target)
         if scope == target { scope = nil }
         machines[target] = nil
         errors[target] = nil
         updated[target] = nil
+        rebuild()
         save()
     }
 
@@ -99,36 +168,46 @@ final class Fleet: NSObject, ObservableObject {
         }.value
     }
 
-    func refresh() {
-        for target in targets where !loading.contains(target) {
-            let read = UUID()
-            pendingReads[target] = read
-            loading.insert(target)
+    func refresh(force: Bool = true, only: String? = nil) {
+        let now = Date()
+        if lastOffline != offline || items.contains(where: { ($0.snoozedUntil ?? .distantFuture) <= now }) {
+            rebuild()
+        }
+        for target in targets where only == nil || target == only {
+            guard let read = schedule.begin(target, now: now, force: force) else { continue }
             Task {
-                defer {
-                    if pendingReads[target] == read {
-                        pendingReads[target] = nil
-                        loading.remove(target)
-                    }
-                }
                 do {
                     let data = try await request(.snapshot, target)
                     var mac = try JSONDecoder().decode(Mac.self, from: data)
-                    guard pendingReads[target] == read else { return }
+                    let received = Date()
+                    guard schedule.finish(target, ticket: read, success: true, now: received) else { return }
                     mac.id = target
-                    mac.trackActivity(since: offline.contains(target) ? nil : machines[target], now: Date())
-                    if alertsEnabled && !offline.contains(target) {
-                        for event in JobEvent.changes(from: machines[target], to: mac) {
+                    let previous = offline.contains(target) ? nil : machines[target]
+                    mac.trackActivity(since: previous, now: received)
+                    if previous == nil {
+                        marks.clearSnoozes(on: target)
+                        if machines[target] != nil && errors[target] != nil {
+                            recent.connection(target, online: true, now: received)
+                        }
+                    }
+                    recent.observe(previous: previous, current: mac, now: received)
+                    marks.reconcile(mac, now: received)
+                    if alertsEnabled {
+                        for event in JobEvent.changes(from: previous, to: mac) {
                             notify(event, on: mac)
                         }
                     }
                     machines[target] = mac
-                    updated[target] = Date()
+                    updated[target] = received
                     errors[target] = nil
                 } catch {
-                    guard pendingReads[target] == read else { return }
+                    guard schedule.finish(target, ticket: read, success: false, now: Date()) else { return }
+                    if machines[target] != nil && errors[target] == nil {
+                        recent.connection(target, online: false, now: Date())
+                    }
                     errors[target] = error.localizedDescription
                 }
+                rebuild()
             }
         }
     }
@@ -145,7 +224,7 @@ final class Fleet: NSObject, ObservableObject {
         acting.insert(target)
         notice = nil
         Task {
-            defer { acting.remove(target); refresh() }
+            defer { acting.remove(target); refresh(only: target) }
             do {
                 let result = try await request(action, target)
                 let reply = try JSONDecoder().decode([String: String].self, from: result)
@@ -172,9 +251,20 @@ struct FactoryApp: App {
                 .frame(minWidth: 990, minHeight: 590)
                 .task {
                     UNUserNotificationCenter.current().delegate = fleet
+                    fleet.refresh()
                     while !Task.isCancelled {
-                        fleet.refresh()
-                        try? await Task.sleep(for: .seconds(15))
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                        fleet.refresh(force: false)
+                    }
+                }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+                    fleet.refresh()
+                }
+                .task {
+                    for await path in NWPathMonitor().dropFirst() where path.status == .satisfied {
+                        for target in fleet.targets where !target.isEmpty {
+                            fleet.refresh(only: target)
+                        }
                     }
                 }
         }
@@ -185,6 +275,10 @@ struct FactoryApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 Button("Refresh Macs") { fleet.refresh() }.keyboardShortcut("r")
+                Button("Next item needing attention") { fleet.navigateAttention(forward: true) }
+                    .keyboardShortcut("]", modifiers: [.command, .option])
+                Button("Previous item needing attention") { fleet.navigateAttention(forward: false) }
+                    .keyboardShortcut("[", modifiers: [.command, .option])
             }
         }
     }

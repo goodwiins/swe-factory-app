@@ -1,0 +1,171 @@
+import Foundation
+
+/// Each poll has one owner. Removing and re-adding an alias retires the old
+/// request, including its error and completion, even if the process is still exiting.
+struct PollSchedule {
+    static let interval: TimeInterval = 15
+    static let staleAfter = interval * 3
+    private struct Request {
+        let id = UUID()
+        let started: Date
+        func current(at now: Date) -> Bool {
+            (0..<PollSchedule.staleAfter).contains(now.timeIntervalSince(started))
+        }
+    }
+    private var pending: [String: Request] = [:]
+    private var next: [String: Date] = [:]
+    private var failures: [String: Int] = [:]
+
+    var loading: Set<String> { Set(pending.keys) }
+
+    mutating func begin(_ id: String, now: Date, force: Bool) -> UUID? {
+        if let request = pending[id] {
+            guard !request.current(at: now) else { return nil }
+        } else if !force, let due = next[id], now < due, due.timeIntervalSince(now) <= 120 {
+            return nil
+        }
+        let ticket = Request(started: now)
+        pending[id] = ticket
+        next[id] = now.addingTimeInterval(Self.interval)
+        return ticket.id
+    }
+
+    mutating func finish(_ id: String, ticket: UUID, success: Bool, now: Date) -> Bool {
+        guard let request = pending[id], request.id == ticket else { return false }
+        pending[id] = nil
+        // A result that waited across a sleep cannot establish live workload.
+        guard request.current(at: now) else {
+            next[id] = nil
+            return false
+        }
+        if success {
+            failures[id] = nil
+        } else if !id.isEmpty {
+            let exponent = min(failures[id, default: 0], 3)
+            next[id] = now.addingTimeInterval(Self.interval * Double(1 << exponent))
+            failures[id] = exponent + 1
+        }
+        return true
+    }
+
+    mutating func remove(_ id: String) {
+        pending[id] = nil
+        next[id] = nil
+        failures[id] = nil
+    }
+
+    static func stale(_ updated: [String: Date], now: Date) -> Set<String> {
+        Set(updated.compactMap { id, date in
+            let age = now.timeIntervalSince(date)
+            return age >= staleAfter || age < 0 ? id : nil
+        })
+    }
+}
+
+struct Workload: Equatable {
+    let working, blocked: Int
+
+    init?(_ mac: Mac?, offline: Bool) {
+        guard !offline, let mac, mac.herdrError == nil else { return nil }
+        working = mac.agents.filter { $0.status == "working" }.count
+        blocked = mac.agents.filter { $0.status == "blocked" }.count
+    }
+
+    var label: String { "\(working) working · \(blocked) blocked" }
+}
+
+extension Agent {
+    var activityDetail: String? {
+        if launchPending == true { return "Starting" }
+        guard let activityLabel, !activityLabel.isEmpty,
+              activityLabel.caseInsensitiveCompare(status) != .orderedSame else { return nil }
+        return activityLabel
+    }
+
+    func sameObservation(as previous: Agent) -> Bool {
+        proof == previous.proof && id == previous.id && status == previous.status &&
+        launchPending == previous.launchPending && changeSequence == previous.changeSequence
+    }
+}
+
+/// Recent changes are ephemeral. Destinations describe the original subject;
+/// the inspector resolves them against fresh data and never focuses a terminal.
+struct RecentChange: Identifiable {
+    enum Subject: Equatable {
+        case mac
+        case job(id: String, identity: String?, repo: String)
+        case agent(pane: String, proof: String)
+    }
+
+    let id = UUID()
+    let host: String
+    let subject: Subject
+    let name: String
+    let message: String
+    let at: Date
+
+    func resolve(in mac: Mac) -> Item? {
+        guard host == mac.id else { return nil }
+        return Item.all(mac).first { item in
+            switch subject {
+            case .mac: return false
+            case let .job(id, identity, repo):
+                return !item.isAgent && item.job?.id == id && item.job?.identity == identity && item.job?.repo == repo
+            case let .agent(pane, proof):
+                return item.isAgent && item.agent?.id == pane && item.agent?.proof == proof
+            }
+        }
+    }
+}
+
+struct RecentActivity {
+    private(set) var events: [RecentChange] = []
+    static let limit = 48
+
+    mutating func remove(_ host: String) { events.removeAll { $0.host == host } }
+
+    mutating func connection(_ id: String, online: Bool, now: Date) {
+        add([RecentChange(host: id, subject: .mac, name: "", message: online ? "Reconnected" : "Connection lost", at: now)])
+    }
+
+    private mutating func add(_ changes: [RecentChange]) {
+        guard !changes.isEmpty else { return }
+        events = Array((changes + events).prefix(Self.limit))
+    }
+
+    mutating func observe(previous: Mac?, current: Mac, now: Date) {
+        guard let previous, previous.id == current.id else { return }
+        var changes: [RecentChange] = []
+        let id = current.id
+        let healthy = current.herdrError == nil && previous.herdrError == nil
+        if (current.herdrError == nil) != (previous.herdrError == nil) {
+            changes.append(RecentChange(host: id, subject: .mac, name: "",
+                                        message: current.herdrError == nil ? "Herdr available" : "Herdr unavailable", at: now))
+        }
+        for job in current.jobs {
+            guard let old = previous.jobs.first(where: { $0.id == job.id }),
+                  old.identity == job.identity, old.repo == job.repo else { continue }
+            func record(_ message: String) {
+                changes.append(RecentChange(host: id, subject: .job(id: job.id, identity: job.identity, repo: job.repo),
+                                            name: job.issue.isEmpty ? job.heading : job.issue, message: message, at: now))
+            }
+            if healthy && !previous.recordError && !current.recordError && (old.drift == true) != (job.drift == true) {
+                record(job.drift == true ? "Agent mismatch" : "Mismatch cleared")
+            }
+            guard old.live && job.live && current.source == "live" && previous.source == "live" else { continue }
+            if old.phase != job.phase { record("\(old.phaseName) → \(job.phaseName)") }
+            if !job.finished && job.hold != old.hold && !job.hold.isEmpty { record("Decision needed") }
+            if job.ci == "fail" && old.ci != "fail" && !old.ci.isEmpty { record("CI failed") }
+            if job.ci == "pass" && old.ci == "fail" { record("CI recovered") }
+        }
+        if healthy {
+            for agent in current.agents where ["blocked", "done"].contains(agent.status) {
+                guard let before = previous.agents.first(where: { $0.id == agent.id && $0.proof == agent.proof }),
+                      before.status != agent.status && before.status != "unknown" else { continue }
+                changes.append(RecentChange(host: id, subject: .agent(pane: agent.id, proof: agent.proof),
+                                            name: agent.heading, message: agent.status == "done" ? "Agent finished" : "Agent blocked", at: now))
+            }
+        }
+        add(changes)
+    }
+}

@@ -28,6 +28,9 @@ struct Agent: Decodable, Identifiable {
     let job: String?
     let focused: Bool
     var observedSince: Date?
+    var activityLabel: String?
+    var changeSequence: UInt64?
+    var launchPending: Bool?
     var heading: String { name.isEmpty ? "\(kind) · \(id)" : name }
 }
 
@@ -83,6 +86,8 @@ struct Item: Identifiable {
     let otherCopies: [String]
     var offline = false
     var otherWorkers: [String] = []
+    var pinned = false
+    var snoozedUntil: Date?
     var id: String { mac.id + (isAgent ? "/agent/" + (agent?.id ?? "") : "/job/" + (job?.id ?? "")) }
     var attention: Bool { job?.needsHelp == true || agent?.status == "blocked" }
     var heading: String { isAgent ? agent?.heading ?? "" : job?.heading ?? "" }

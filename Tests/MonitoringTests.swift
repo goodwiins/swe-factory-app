@@ -1,0 +1,155 @@
+import Foundation
+
+@main
+struct MonitoringTests {
+    static let now = Date(timeIntervalSince1970: 10_000)
+
+    static func main() {
+        retries()
+        activity()
+        triage()
+        print("Per-Mac freshness, retries, activity, navigation, grouping and snoozes passed")
+    }
+
+    static func retries() {
+        var schedule = PollSchedule()
+        var time = now
+        let id = "laptop"
+        for delay: TimeInterval in [15, 30, 60, 120, 120] {
+            let request = schedule.begin(id, now: time, force: false)!
+            precondition(schedule.begin(id, now: time, force: true) == nil)
+            precondition(schedule.finish(id, ticket: request, success: false, now: time))
+            let local = schedule.begin("", now: time, force: false)!
+            precondition(schedule.finish("", ticket: local, success: true, now: time))
+            time.addTimeInterval(delay)
+            precondition(schedule.begin(id, now: time.addingTimeInterval(-1), force: false) == nil)
+        }
+        let manual = schedule.begin(id, now: time.addingTimeInterval(-5), force: true)!
+        schedule.remove(id)
+        let fresh = schedule.begin(id, now: time, force: false)!
+        precondition(!schedule.finish(id, ticket: manual, success: false, now: time))
+        precondition(schedule.loading == [id])
+        precondition(schedule.finish(id, ticket: fresh, success: true, now: time))
+        precondition(schedule.loading.isEmpty)
+        precondition(schedule.begin(id, now: time.addingTimeInterval(14), force: false) == nil)
+        precondition(schedule.begin(id, now: time.addingTimeInterval(15), force: false) != nil)
+        let readings = ["": now, id: now.addingTimeInterval(-45), "future": now.addingTimeInterval(1)]
+        precondition(PollSchedule.stale(readings, now: now) == [id, "future"])
+        let sleep = schedule.begin("sleep", now: now, force: true)!
+        let wake = now.addingTimeInterval(90)
+        let retry = schedule.begin("sleep", now: wake, force: true)!
+        precondition(!schedule.finish("sleep", ticket: sleep, success: true, now: wake))
+        precondition(schedule.finish("sleep", ticket: retry, success: true, now: wake))
+        let paused = schedule.begin("paused", now: now, force: true)!
+        precondition(!schedule.finish("paused", ticket: paused, success: true, now: wake))
+        precondition(schedule.begin("paused", now: wake, force: false) != nil)
+    }
+
+    static func job(_ state: String, repo: String = "search", identity: String? = "copy") -> Job {
+        Job(id: "job", title: "Update exports", issue: "DEV-214", repo: repo, phase: "pr-open",
+            hold: "", home: "", lease: "other", ci: state, pr: 87, round: 1,
+            prURL: nil, issueURL: nil, record: nil, live: true, drift: nil, identity: identity, updatedAt: nil)
+    }
+
+    static func mac(_ name: String, _ status: String = "working", proof: String = "same",
+                    ci: String = "pass", error: String? = nil, identity: String? = "copy") -> Mac {
+        let a = Agent(id: "w1:p1", name: "Carter", kind: "Claude", status: status,
+                      workspace: "exports", proof: proof, job: "job", focused: false)
+        return Mac(id: name, host: name, chip: "", link: "", source: "live", ram: 0, free: nil,
+                   jobs: [job(ci, identity: identity)], agents: error == nil ? [a] : [],
+                   projects: [], herdrError: error, recordError: false)
+    }
+
+    static func activity() {
+        var a = mac("mini")
+        a.agents[0].changeSequence = 5
+        a.trackActivity(since: nil, now: now)
+        let later = now.addingTimeInterval(20)
+        var same = a
+        same.agents[0].activityLabel = "Running checks"
+        same.trackActivity(since: a, now: later)
+        precondition(same.agents[0].observedSince == now)
+        precondition(same.agents[0].activityDetail == "Running checks")
+        same.agents[0].changeSequence = 7
+        same.trackActivity(since: a, now: later)
+        precondition(same.agents[0].observedSince == later)
+        var other = mac("laptop")
+        other.agents[0].changeSequence = 5
+        other.trackActivity(since: a, now: later)
+        precondition(other.agents[0].observedSince == later)
+        precondition(Workload(a, offline: false)?.working == 1 && Workload(other, offline: true) == nil)
+        let missing = mac("mini", ci: "fail", error: "Unavailable")
+        precondition(Workload(missing, offline: false) == nil)
+        let blocked = mac("mini", "blocked", ci: "fail")
+        let blockedRow = Item.all(blocked)[1]
+        let workingRow = Item.all(other)[1]
+        precondition(AgentOrder.priority.precedes(blockedRow, workingRow))
+        precondition(AgentOrder.recent.precedes(workingRow, blockedRow))
+        precondition(Workload(blocked, offline: false)?.blocked == 1)
+        var log = RecentActivity()
+        log.observe(previous: nil, current: a, now: now)
+        log.observe(previous: a, current: other, now: later)
+        log.observe(previous: a, current: same, now: later)
+        precondition(log.events.isEmpty)
+        log.observe(previous: a, current: blocked, now: later)
+        log.observe(previous: blocked, current: blocked, now: later)
+        precondition(log.events.map(\.message) == ["CI failed", "Agent blocked"])
+        let agent = log.events[1]
+        precondition(agent.resolve(in: other) == nil && agent.resolve(in: blocked)?.isAgent == true)
+        precondition(agent.resolve(in: mac("mini", proof: "replacement")) == nil)
+        precondition(log.events[0].resolve(in: mac("mini", identity: "different")) == nil)
+        log.observe(previous: blocked, current: missing, now: later)
+        log.observe(previous: missing, current: blocked, now: later)
+        precondition(log.events.count == 4 && log.events.first?.message == "Herdr available")
+        log.observe(previous: missing, current: mac("mini", error: "Unavailable"), now: later)
+        precondition(log.events.count == 5 && log.events.first?.message == "CI recovered")
+        for _ in 0...RecentActivity.limit { log.connection("mini", online: false, now: later) }
+        precondition(log.events.count == RecentActivity.limit)
+        log.remove("mini")
+        precondition(log.events.isEmpty)
+    }
+
+    static func triage() {
+        let a = mac("mini", "idle", ci: "fail")
+        let b = mac("laptop", "idle", ci: "fail")
+        var row = Item.all(a)[0]
+        let peer = Item.all(b)[0]
+        precondition(row.attentionReasons == [.failedChecks] && row.lane == .needs)
+        precondition(RowSection.sections([row, Item.all(mac("other"))[0]], grouping: .priority).count == 2)
+        precondition(row.matches(" MINI   claude #87 ") && row.matches("PR 87") && !row.matches("mini codex"))
+        precondition(row.replacement(in: [peer]) == peer.id)
+        precondition(row.replacement(in: [peer, Item.all(mac("third"))[0]]) == nil)
+        precondition(Item.all(a)[1].replacement(in: Item.all(b)) == nil)
+        var marks = TriageMarks()
+        marks.togglePin(row)
+        precondition(marks.pinned(peer) && !marks.pinned(Item.all(b)[1]))
+        let fallback = Item.all(mac("mini", identity: nil))[0]
+        marks.togglePin(fallback)
+        marks.forget("laptop")
+        precondition(marks.pinned(fallback))
+        marks.forget("mini")
+        precondition(!marks.pinned(fallback))
+        let until = now.addingTimeInterval(900)
+        marks.snooze(row, until: until)
+        precondition(marks.until(row, now: now) == until && marks.until(peer, now: now) == nil)
+        precondition(marks.until(row, now: until) == nil)
+        marks.reconcile(mac("mini", "blocked", ci: "fail"), now: now)
+        precondition(marks.until(row, now: now) == nil)
+        marks.snooze(row, until: until)
+        marks.reconcile(mac("mini", "idle", proof: "new", ci: "fail"), now: now)
+        precondition(marks.until(row, now: now) == nil)
+        precondition(RowSection.sections([row, peer], grouping: .host).count == 2)
+        precondition(RowSection.sections([row, peer], grouping: .repository).count == 1)
+        precondition(RowSection.nextAttention(in: [row, peer], after: row.id, forward: false) == peer.id)
+        row.snoozedUntil = until
+        precondition(row.lane == .snoozed)
+        precondition(RowSection.nextAttention(in: [row, peer], after: peer.id, forward: true) == peer.id)
+        precondition(RowSection.sections([row, peer], grouping: .none).last?.title == "Snoozed")
+        var offline = peer
+        offline.offline = true
+        let sections = RowSection.sections([offline, row], grouping: .none, separateOffline: true)
+        precondition(sections.map(\.title) == ["Last seen", "Snoozed"])
+        precondition(!offline.countsInBadge(.needs) && !row.countsInBadge(.needs))
+        precondition(RowSection.nextAttention(in: [row, offline], after: row.id, forward: true) == nil)
+    }
+}
