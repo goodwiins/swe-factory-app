@@ -24,7 +24,7 @@ class ProbeTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.agents = [dict(name=NAME, workspace_id="wB", pane_id="wB:p1", terminal_id="t2",
+        self.agents = [dict(name=NAME, workspace_id="wB", pane_id="wB:p1", terminal_id="term_2",
                             agent_status="working", agent="claude", agent_session={"value": "secret"})]
         self.spaces = [dict(workspace_id="wB", label=NAME)]
         self.records = {JOB: dict(agent=NAME, workspace_id="wB")}
@@ -48,9 +48,9 @@ class ProbeTest(unittest.TestCase):
             return {"agents": self.agents}
         if args == ("workspace", "list"):
             return {"workspaces": self.spaces}
-        if args[:2] == ("agent", "get"):
+        if args[:2] in (("agent", "get"), ("agent", "focus")):
             return {"agent": next(agent for agent in self.agents if agent["pane_id"] == args[2])}
-        if args[0] == "agent" and args[1] in ("focus", "prompt", "send-keys", "rename"):
+        if args[0] == "agent" and args[1] in ("prompt", "send-keys", "rename"):
             return {"agent": {"pane_id": args[2]}}
         if args[:2] == ("workspace", "create"):
             self.spaces.append(dict(label=args[3], workspace_id="w2"))
@@ -365,29 +365,85 @@ class ProbeTest(unittest.TestCase):
             self.assertIsNone(item["changeSequence"])
             self.assertFalse(item["launchPending"])
 
-    def test_focus_rechecks_and_accepts_state_change(self):
+    def test_factory_job_ids_across_session_cache_and_dashboard(self):
+        self.add_independent()
+        for job in ("A", "GOO-1234", "2026-12-14-sample_demo", "Example.2", "x" * 121):
+            with self.subTest(job=job):
+                self.put("job-sessions.json", dict(version=1, jobs={job: self.records[JOB]}))
+                self.put("jobs/" + job + "/job.json", {"id": job, "cache": {"phase": "review"}})
+                snapshot = probe.snapshot()
+                self.assertFalse(snapshot["recordError"])
+                self.assertIn("agentControls", snapshot["capabilities"])
+                self.assertEqual(snapshot["agents"][0]["job"], job)
+                self.assertFalse(snapshot["agents"][0]["controlReady"])
+                self.assertTrue(snapshot["agents"][1]["controlReady"])
+                self.assertIn(job, [row["id"] for row in snapshot["jobs"] if row["phase"] == "review"])
+                with patch.object(probe, "dashboard", return_value=dict(source="live", rows=[
+                        dict(id=job, live=True, phase="build", waits_on=[dict(job=job)])])):
+                    row = probe.snapshot()["jobs"][0]
+                    self.assertTrue(row["live"])
+                    self.assertEqual(row["dependencies"][0]["job"], job)
+                with patch.object(probe, "dashboard_json", return_value=dict(id=job, rounds=[])):
+                    self.assertEqual(probe.history(job)["id"], job)
+
+    def test_invalid_job_ids_still_fail_closed(self):
+        for job in ("", "a" * 122, "-leading", ".hidden", "../escape", "a b", "a/b", "name?query", "é"):
+            with self.subTest(job=job), patch.object(probe, "dashboard_json") as api:
+                self.put("job-sessions.json", dict(version=1, jobs={job: self.records[JOB]}))
+                self.assertTrue(probe.snapshot()["recordError"])
+                with self.assertRaises(RuntimeError):
+                    probe.history(job)
+                with self.assertRaises(RuntimeError):
+                    probe.decision(job, "policy")
+                api.assert_not_called()
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_focus_rechecks_and_accepts_state_change(self, hostname):
         proof = probe.snapshot()["agents"][0]["proof"]
         self.agents[0]["agent_status"] = "done"
-        probe.focus(proof)
+        probe.focus("Sample", "wB:p1", proof)
         self.assertEqual(self.calls[-1], ("agent", "focus", "wB:p1"))
         self.agents[0]["terminal_id"] = "t7"
         with self.assertRaises(RuntimeError):
-            probe.focus(proof)
+            probe.focus("Sample", "wB:p1", proof)
         self.assertEqual(sum(c[:2] == ("agent", "focus") for c in self.calls), 1)
 
-    def test_replacement_in_same_pane_requires_a_new_selection(self):
+    def test_focus_rechecks_before_and_after_dispatch(self):
+        raw = self.add_independent()
+        agent = probe.snapshot()["agents"][1]
+        args = ("Sample", agent["id"], agent["proof"])
+        with patch.object(probe, "hostname", return_value="Sample"):
+            with self.assertRaisesRegex(RuntimeError, "Mac changed"):
+                probe.focus("Other", *args[1:])
+            for stage in ("get", "focus"):
+                for replacement in (dict(raw, terminal_id="term_cafe"), dict(raw, agent_session={"value": "new"}),
+                                    dict(raw, workspace_id="wD"), dict(pane_id=agent["id"])):
+                    def replace(*request, **kwargs):
+                        if request[:2] == ("agent", stage):
+                            return {"agent": replacement}
+                        return self.fake(*request, **kwargs)
+
+                    with self.subTest(stage=stage, replacement=replacement), patch.object(probe, "herdr", side_effect=replace) as cli:
+                        with self.assertRaisesRegex(RuntimeError, "changed"):
+                            probe.focus(*args)
+                        self.assertEqual(sum(call.args[:2] == ("agent", "focus") for call in cli.call_args_list),
+                                         int(stage == "focus"))
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_replacement_in_same_pane_requires_a_new_selection(self, hostname):
         proof = probe.snapshot()["agents"][0]["proof"]
         self.agents[0]["agent_session"] = {"value": "new"}
         with self.assertRaises(RuntimeError):
-            probe.focus(proof)
+            probe.focus("Sample", "wB:p1", proof)
         self.assertFalse(any(c[:2] == ("agent", "focus") for c in self.calls))
 
-    def test_drift_never_links_or_focuses_old_target(self):
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_drift_never_links_or_focuses_old_target(self, hostname):
         proof = probe.snapshot()["agents"][0]["proof"]
         self.spaces[0]["label"] = "repurposed"
         self.assertTrue(probe.snapshot()["jobs"][0]["drift"])
         with self.assertRaises(RuntimeError):
-            probe.focus(proof)
+            probe.focus("Sample", "wB:p1", proof)
         self.assertEqual(self.calls[-1], ("workspace", "list"))
 
     def test_partial_failure_does_not_claim_drift(self):
@@ -466,7 +522,16 @@ class ProbeTest(unittest.TestCase):
             return self.fake(*args, **kwargs)
         with patch.object(probe, "herdr", lost), self.assertRaisesRegex(RuntimeError, "unconfirmed"):
             probe.start("claude", "demo", NONCE)
-        self.assertIn("exists", probe.start("claude", "demo", NONCE)["message"])
+        for _ in range(3):
+            reply = probe.start("claude", "demo", NONCE, initial="Never replay")
+            self.assertIn("exists", reply["error"])
+            self.assertNotIn("confirmedLaunch", reply)
+        self.agents.append(dict(name="desk-claude-" + NONCE, workspace_id="w2", agent="claude", launch_pending=True))
+        self.assertIn("error", probe.start("claude", "demo", NONCE))
+        self.agents[-1].update(launch_pending=False)
+        reply = probe.start("claude", "demo", NONCE, initial="Never replay")
+        self.assertEqual(reply["confirmedLaunch"], NONCE)
+        self.assertFalse(any(call[:2] == ("agent", "prompt") for call in self.calls))
         self.assertEqual(sum(c[:2] == ("workspace", "create") for c in self.calls), 1)
 
 

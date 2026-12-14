@@ -161,10 +161,15 @@ activity. Select a card to return to its inspector.
   CLI at `~/.local/bin/herdr`, `/opt/homebrew/bin/herdr` or
   `/usr/local/bin/herdr`. Have a Herdr session running on each target.
   The integration targets the Herdr 0.9.1 CLI. It matches a Factory record
-  only when the workspace ID, label and unique agent name agree.
-- **Focus in Herdr** rechecks the pane and agent association, then switches
-  the selected Mac's Herdr focus. It does not stream the terminal to this
-  window. Herdr may mark a completed agent as seen.
+  only when the workspace ID, label and unique agent name agree. Factory job
+  IDs can contain up to 121 ASCII letters, digits, dots, underscores and
+  hyphens, starting with a letter or digit.
+- **Focus in Herdr** rechecks the Mac, pane, terminal and agent session before
+  switching focus. Herdr may mark a completed agent as seen. Herdr 0.9.1
+  handles verification and focus separately. If the returned identity differs,
+  the app reports unconfirmed focus. Check Herdr before trying again.
+- After an agent action, the app requests a fresh reading from that Mac and
+  discards any earlier poll still in flight.
 - **New Agent** (⌘N) lists Factory projects that have a folder on the selected
   Mac. Switching Macs resets the choice. A single project is preselected.
   If the list is empty, check the project's registration and folder on that
@@ -174,8 +179,11 @@ activity. Select a card to return to its inspector.
   the destination Mac. The agent shares the checkout with other work there.
   It gets a separate, unfocused workspace without claiming a Factory lease or
   creating a worktree. If the response is lost, retrying the same Mac, runtime
-  and project checks the previous workspace name first. Check Herdr before
-  retrying because a partial launch can leave an empty workspace.
+  and project checks the previous workspace name first. If the workspace
+  exists without a confirmed agent, the app keeps the launch ID across
+  retries. Check that workspace in Herdr. Wait for a pending agent to finish
+  starting, or close the workspace only if you have verified it is empty and
+  no longer needed. A retry that finds the existing agent sends no task.
 
 The app stores SSH destinations, alert preferences and identifiers for unconfirmed
 launches in its preferences. If enabled, macOS notifications can show Mac names

@@ -221,9 +221,7 @@ final class Fleet: NSObject, ObservableObject {
     func start(_ runtime: String, project: String, initial: String, on target: String) {
         guard available.contains(target), let mac = machines[target],
               mac.supports("agentControls"), mac.projects.contains(project) else { return }
-        let key = "pending.\(target).\(runtime).\(project)"
-        let nonce = UserDefaults.standard.string(forKey: key) ?? String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
-        UserDefaults.standard.set(nonce, forKey: key)
+        let nonce = PendingLaunch(target: target, runtime: runtime, project: project).begin()
         perform(.start(runtime, project, nonce, host: mac.host, initial: initial), on: target)
     }
 
@@ -232,12 +230,16 @@ final class Fleet: NSObject, ObservableObject {
         acting.insert(target)
         notice = nil
         Task {
-            defer { acting.remove(target); refresh(only: target) }
+            defer {
+                schedule.invalidate(target)
+                acting.remove(target)
+                refresh(only: target)
+            }
             do {
                 let result = try await request(action, target)
                 let reply = try JSONDecoder().decode([String: String].self, from: result)
-                if case .start(let kind, let repo, _, _, _) = action, reply["message"] != nil {
-                    UserDefaults.standard.removeObject(forKey: "pending.\(target).\(kind).\(repo)")
+                if case .start(let kind, let repo, let nonce, _, _) = action {
+                    PendingLaunch(target: target, runtime: kind, project: repo).finish(nonce, reply: reply)
                 }
                 notice = (reply["message"] ?? reply["error"] ?? "No confirmation from Herdr.")
             } catch {

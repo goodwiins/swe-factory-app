@@ -174,12 +174,12 @@ struct Inspector: View {
                 Divider()
                 HStack {
                     Button {
-                        fleet.perform(.focus(agent.proof), on: item.mac.id)
+                        fleet.perform(.focus(host: item.mac.host, pane: agent.id, proof: agent.proof), on: item.mac.id)
                     } label: {
                         Label("Focus in Herdr on \(item.mac.name)", systemImage: "scope")
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!fleet.available.contains(item.mac.id))
+                    .disabled(item.mac.recordError || !fleet.available.contains(item.mac.id))
                     if agent.focused { Text("Focused").font(.caption).foregroundStyle(.secondary) }
                 }
                 if item.isAgent && agent.controlReady == true {

@@ -33,8 +33,8 @@ def check(probe):
                     probe.start(runtime, "demo", "123456abcdef", host=probe.hostname(), initial="--literal test")
                     agent = probe.inventory({})[-1]
                     assert agent["kind"] == runtime
-                    probe.focus(agent["proof"])
                     host = probe.hostname()
+                    probe.focus(host, agent["id"], agent["proof"])
                     reply = probe.control("interrupt", host, agent["id"], agent["proof"], "working", "", "")
                     assert reply["message"].startswith("Escape sent")
                     reply = probe.control("rename", host, agent["id"], agent["proof"], "idle", "", "sample-review")
