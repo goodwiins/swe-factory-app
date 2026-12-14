@@ -7,8 +7,14 @@
     <key>CFBundleIconFile</key><string>Factory.icns</string>
     <key>CFBundleExecutable</key><string>Factory</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>SUFeedURL</key><string>https://github.com/goodwiins/swe-factory-app/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>KdrvghQ4IonaJegBlGRATzOWCN5RF50UXTR3rQtMehw=</string>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUAutomaticallyUpdate</key><false/>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSLocalNetworkUsageDescription</key><string>Connect to Macs you add over SSH to show jobs, memory and Herdr agents.</string>
 </dict>

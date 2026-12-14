@@ -5,6 +5,18 @@ and launch independent Codex or Claude Code sessions on a Mac you choose.
 Each Mac runs its own processes and uses its own RAM. The connection can use
 Thunderbolt networking, Ethernet or Wi-Fi.
 
+**[Download SWE Factory for Apple silicon](https://github.com/goodwiins/swe-factory-app/releases/latest/download/SWE-Factory.dmg)** · [Release notes](https://github.com/goodwiins/swe-factory-app/releases/latest) · [Build status](https://github.com/goodwiins/swe-factory-app/actions/workflows/macos.yml)
+
+## Install and update
+
+1. Open the downloaded disk image on a Mac with macOS 14 or later. Drag **SWE Factory** to **Applications**, then eject the disk image.
+2. Press **⌘ Space**, type **SWE Factory**, and press **Return**. The reader uses Apple's system Python. If Command Line Tools are missing, run `xcode-select --install` once.
+3. For updates, choose **SWE Factory → Check for Updates…**. The app also checks for new releases in the background. Sparkle verifies the signed feed and disk image and asks before installing.
+
+The first download is ad hoc signed and has no Apple notarization. Review [Apple's first-open guidance](https://support.apple.com/en-us/102445) if macOS asks for confirmation. If you already have a build without the update menu, quit it and replace it in its original folder once.
+
+You can install and update from GitHub away from your desk. Monitoring another Mac still requires a trusted SSH route to it, such as a private network connection when the cable is disconnected.
+
 [![Six sample jobs across a Mac mini and MacBook Pro with a Claude Code review selected](docs/jobs.png)](docs/screenshots/README.md#active-jobs)
 
 You can use the agent and Mac views with Herdr alone. Connecting a SWE
@@ -22,7 +34,7 @@ Factory installation adds jobs and job-to-agent matching.
 
 [Start an agent](docs/screenshots/README.md#new-agent) · [Search one Mac](docs/screenshots/README.md#search-one-mac) · [Check a connection](docs/screenshots/README.md#connection-problems)
 
-## Build and open
+## Build from source
 
 On a Mac with macOS 14 or later and Swift 6 Command Line Tools, run the
 following from the repository root.
@@ -32,7 +44,7 @@ following from the repository root.
 open ".build/SWE Factory.app"
 ```
 
-The resulting bundle is ad hoc signed for local use. It can be copied to
+The first build downloads [Sparkle](https://sparkle-project.org/) and checks its pinned SHA-256 digest. The resulting bundle is ad hoc signed and can be copied to
 `~/Applications`. It runs the included Python reader with the system
 `/usr/bin/python3`. A full Xcode installation is unnecessary.
 
@@ -110,3 +122,9 @@ describes the architecture and follow-up work.
 With Herdr 0.9.1 installed, the suite also exercises its CLI against a
 temporary Unix socket and synthetic responses, including the Claude Code
 and Codex launch sequences. Other CLI versions skip this protocol check.
+
+## Publish a release
+
+GitHub Actions tests and packages pull requests and pushes to `main` on a hosted Apple silicon runner. To publish, increase both `CFBundleShortVersionString` (major.minor.patch) and `CFBundleVersion` (integer build number) in `Info.plist`, update [release notes](docs/release-notes.md), and land the change on `main`. An unchanged version runs CI only. You can retry from [Actions](https://github.com/goodwiins/swe-factory-app/actions/workflows/macos.yml) using **Run workflow** on `main`.
+
+The release job uses the tested artifact and the `mac-release` environment, restricted to `main`. The environment's `SPARKLE_PRIVATE_KEY` must match `SUPublicEDKey` in the app. Keep that key stable across versions. The job checks both signatures, then publishes a version tag, disk image, SHA-256 file and signed Sparkle feed together. The feed uses a stable latest-release URL and points to the specific version's disk image.

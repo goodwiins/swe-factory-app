@@ -1,4 +1,5 @@
 import SwiftUI
+import Sparkle
 
 @MainActor
 final class Fleet: ObservableObject {
@@ -112,6 +113,7 @@ final class Fleet: ObservableObject {
 @main
 struct FactoryApp: App {
     @StateObject private var fleet = Fleet()
+    private let updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 
     var body: some Scene {
         Window("SWE Factory", id: "factory") {
@@ -127,9 +129,24 @@ struct FactoryApp: App {
         }
         .defaultSize(width: 1210, height: 750)
         .commands {
+            CommandGroup(after: .appInfo) {
+                UpdateMenu(controller: updates)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Refresh Macs") { fleet.refresh() }.keyboardShortcut("r")
             }
         }
+    }
+}
+
+private struct UpdateMenu: View {
+    let controller: SPUStandardUpdaterController
+    private typealias MenuState<Value> = SwiftUI.State<Value>
+    @MenuState private var available = false
+
+    var body: some View {
+        Button("Check for Updates…") { controller.checkForUpdates(nil) }
+            .disabled(!available)
+            .onReceive(controller.updater.publisher(for: \.canCheckForUpdates)) { available = $0 }
     }
 }
