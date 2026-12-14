@@ -345,6 +345,10 @@ struct FactoryWindow: View {
                 ForEach(fleet.machines[destination]?.projects ?? [], id: \.self) { Text($0).tag($0) }
             }
             TextField("Initial task (optional)", text: $initial, axis: .vertical).lineLimit(2...5)
+            if fleet.machines[destination]?.supports("agentControls") != true {
+                Text("Agent controls are unavailable. Refresh and check the Mac’s connection and Factory records.")
+                    .font(.callout).foregroundStyle(.orange)
+            }
             Text("Creates a separate workspace on \(fleet.label(destination)) without a Factory lease.")
                 .foregroundStyle(.secondary)
             if project != "_" && fleet.machines.values.contains(where: { $0.jobs.contains { !$0.finished && $0.repo == project } }) {
@@ -362,7 +366,9 @@ struct FactoryWindow: View {
                     fleet.scope = destination
                     fleet.select(.agents)
                     launch = false
-                }.keyboardShortcut(.defaultAction).disabled(!fleet.available.contains(destination) || initial.utf8.count > 8192)
+                }.keyboardShortcut(.defaultAction)
+                    .disabled(!fleet.available.contains(destination) || initial.utf8.count > 8192
+                              || fleet.machines[destination]?.supports("agentControls") != true)
             }
         }.padding(26).frame(width: 430)
     }

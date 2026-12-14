@@ -34,7 +34,7 @@ def read_until(fd, expected):
         if not chunk:
             break
         data += chunk
-    assert expected in data, (expected, data)
+    assert expected in data, "Missing synthetic PTY response"
 
 
 def run_pty(command, disconnect):
@@ -68,7 +68,36 @@ def run_pty(command, disconnect):
             os.waitpid(pid, 0)
 
 
-def over_ssh(root, remote):
+def swift_terminal(root, proof, command, listener=None, server=None):
+    checks = 20 if listener else 1
+    with subprocess.Popen([".build/terminal-tests", proof, str(checks), *command],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as client:
+        try:
+            if listener:
+                for _ in range(checks):
+                    with listener.accept()[0] as connection:
+                        with subprocess.Popen(server, stdin=connection, stdout=connection,
+                                              stderr=subprocess.DEVNULL) as peer:
+                            try:
+                                assert select.select([client.stdout], [], [], 15)[0], "Missing drop request"
+                                assert client.stdout.readline() == b"disconnect\n", "SwiftTerm did not confirm input"
+                                connection.shutdown(socket.SHUT_RDWR)
+                                peer.wait(timeout=10)
+                            finally:
+                                if peer.poll() is None:
+                                    peer.terminate()
+            out, errors = client.communicate(timeout=20)
+            assert b"CANARY" not in out + errors and b"SAMPLE-TASK" not in out + errors
+            assert client.returncode == 0, "SwiftTerm verification failed"
+        finally:
+            if client.poll() is None:
+                client.kill()
+    for file in root.rglob("*"):
+        if file.is_file() and file.name not in ("herdr", "reader.py"):
+            assert b"OUT-CANARY" not in file.read_bytes() and b"SAMPLE-TASK" not in file.read_bytes()
+
+
+def over_ssh(root, remote, proof):
     user_key, host_key = (root / name for name in ("client_key", "host_key"))
     for key in (user_key, host_key):
         subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
@@ -85,10 +114,11 @@ def over_ssh(root, remote):
         listener.listen(1)
         listener.settimeout(8)
 
+        server = ["/usr/sbin/sshd", "-i", "-f", str(conf), "-E", str(server_log)]
+
         def serve():
             with listener.accept()[0] as connection:
-                subprocess.run(["/usr/sbin/sshd", "-i", "-f", str(conf), "-E", str(server_log)],
-                               stdin=connection, stdout=connection, stderr=subprocess.DEVNULL, timeout=12)
+                subprocess.run(server, stdin=connection, stdout=connection, stderr=subprocess.DEVNULL, timeout=12)
 
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
@@ -104,6 +134,8 @@ def over_ssh(root, remote):
             raise
         finally:
             thread.join(timeout=13)
+        if "--swift" in sys.argv:
+            swift_terminal(root, proof, command, listener, server)
 
 
 def main():
@@ -120,34 +152,50 @@ hostname = lambda: "Sample's Mac"
 if sys.argv[1:] == ["proof"]:
     print(inventory({})[0]["proof"])
 else:
+    os.write(1, b"PREAMBLE\\r\\n")
     attach(*sys.argv[1:])
 """ % (str(root), str(root / "herdr"))
         reader = root / "reader.py"
         reader.write_text(code)
         fake = root / "herdr"
-        fake.write_text("""#!/usr/bin/python3
+        fixture = """#!/usr/bin/python3
 import json, os, signal, sys, tty
 args = sys.argv[1:]
 if args == ["agent", "list"]:
     print(json.dumps({"result": {"agents": [%r]}}))
+elif args == ["agent", "get", "wA:p1"]:
+    print(json.dumps({"result": {"agent": %r}}))
 elif args == ["workspace", "list"]:
     print(json.dumps({"result": {"workspaces": [{"workspace_id": "wA", "label": "Sample"}]}}))
 elif args == ["terminal", "attach", "term_123abc"]:
     assert all(os.isatty(fd) for fd in range(3))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
     tty.setraw(0)
-    os.write(1, b"SAMPLE READY\\r\\n")
+    os.write(1, b"SAMPLE READY\\r\\n\\x1b]777;notify;OUT-CANARY;OUT-CANARY\\x07")
     line = bytearray()
     while not line.endswith(b"\\n"):
         line.extend(os.read(0, 1))
     rows, cols = os.get_terminal_size().lines, os.get_terminal_size().columns
-    os.write(1, b"RECEIVED " + line.strip() + b" (" + str(rows).encode() + b", " + str(cols).encode() + b")\\r\\n")
+    if line.startswith(b"trial-"):
+        expected = b"SAMPLE-TASK-1234" * 6400
+        received = bytearray()
+        while len(received) < len(expected):
+            block = os.read(0, min(8192, len(expected) - len(received)))
+            if not block:
+                sys.exit(2)
+            received.extend(block)
+        if received != expected or (rows, cols) != (37, 101):
+            sys.exit(3)
+        os.write(1, b"VERIFIED " + line.strip()[6:] + b" END\\r\\n")
+    else:
+        os.write(1, b"RECEIVED " + line.strip() + b" (" + str(rows).encode() + b", " + str(cols).encode() + b")\\r\\n")
     escaped = os.read(0, 1) + os.read(0, 1)
     assert escaped == b"\\x02q"
     os.write(1, b"DETACHED\\r\\n")
 else:
     sys.exit(1)
-""" % agent)
+""" % (agent, agent)
+        fake.write_text(fixture)
         fake.chmod(0o700)
         python = ["/usr/bin/python3", "-ISB"]
         proof = subprocess.check_output(python + [str(reader), "proof"], text=True).strip()
@@ -157,9 +205,14 @@ else:
         bootstrap = 'import base64; exec(compile(base64.b64decode("%s"), "probe.py", "exec"))' % encoded
         remote = shlex.join(python + ["-c", bootstrap] + target)
         run_pty(["/bin/sh", "-c", "exec " + remote], disconnect=True)
-        if sys.argv[1:] == ["--ssh"]:
-            over_ssh(root, remote)
-            print("OpenSSH PTY passed against a disposable stdio-only sshd")
+        if "--swift" in sys.argv:
+            swift_terminal(root, proof, python + [str(reader)] + target)
+            print("SwiftTerm passed: verified startup, 100 KiB input, resize, private output and detach")
+        if "--ssh" in sys.argv:
+            over_ssh(root, remote, proof)
+            print("OpenSSH PTY passed against a disposable loopback sshd")
+            if "--swift" in sys.argv:
+                print("SwiftTerm passed 20 forced SSH drops with fresh explicit connections")
     print("PTY passed: live input/output, resize, explicit detach, and SSH-style command/disconnect")
 
 

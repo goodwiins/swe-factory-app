@@ -187,6 +187,7 @@ struct Inspector: View {
                         Button("Open Terminal", systemImage: "terminal") {
                             terminal = TerminalTarget(mac: item.mac, agent: agent)
                         }
+                        .disabled(!item.mac.supports("terminalV1"))
                         if ["idle", "done"].contains(agent.status) {
                             controlButton("Send Task", "paperplane", .prompt, agent)
                         }
@@ -210,6 +211,7 @@ struct Inspector: View {
         Button(label, systemImage: icon) {
             operation = AgentOperation(target: TerminalTarget(mac: item.mac, agent: agent), kind: kind)
         }
+        .disabled(!item.mac.supports("agentControls"))
     }
 
     private func jobSource(_ job: Job) -> String {
