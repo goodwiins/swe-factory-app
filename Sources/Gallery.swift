@@ -28,7 +28,7 @@ struct GalleryApp: App {
         return Mac(id: id, host: id.isEmpty ? "Sample-Studio" : "Sample-MacBook-Pro", chip: "Apple M5 Pro",
             link: id.isEmpty ? "This Mac" : "Thunderbolt", source: "live", ram: 48 * 1024 * 1024 * 1024,
             free: 65, jobs: jobs, agents: id.isEmpty ? [] : [agent], projects: projects,
-            herdrError: nil, recordError: false)
+            herdrError: nil, recordError: false, probeVersion: 1, capabilities: ["agentControls", "terminalV1"])
     }
 
     var body: some Scene {

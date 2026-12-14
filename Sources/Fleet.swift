@@ -219,7 +219,8 @@ final class Fleet: NSObject, ObservableObject {
     }
 
     func start(_ runtime: String, project: String, initial: String, on target: String) {
-        guard available.contains(target), let mac = machines[target], mac.projects.contains(project) else { return }
+        guard available.contains(target), let mac = machines[target],
+              mac.supports("agentControls"), mac.projects.contains(project) else { return }
         let key = "pending.\(target).\(runtime).\(project)"
         let nonce = UserDefaults.standard.string(forKey: key) ?? String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
         UserDefaults.standard.set(nonce, forKey: key)

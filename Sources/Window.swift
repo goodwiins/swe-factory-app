@@ -340,6 +340,7 @@ private struct NewAgentSheet: View {
     @WindowState private var initialTask = ""
 
     private var task: String { initialTask.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : initialTask }
+    private var controlsAvailable: Bool { fleet.machines[destination]?.supports("agentControls") == true }
     private var projects: [String] { fleet.machines[destination]?.projects ?? [] }
     private var selectedProject: String? { project.flatMap { projects.contains($0) ? $0 : nil } }
 
@@ -371,6 +372,10 @@ private struct NewAgentSheet: View {
             }.pickerStyle(.segmented)
             TextField("Initial task (optional)", text: $initialTask, axis: .vertical)
                 .lineLimit(2...5).textFieldStyle(.roundedBorder)
+            if !controlsAvailable {
+                Text("Agent controls are unavailable. Refresh and check the Mac’s connection and Factory records.")
+                    .font(.callout).foregroundStyle(.orange)
+            }
             Text("Opens a new Herdr workspace in the selected project on \(fleet.label(destination)). Factory leases stay unchanged.")
                 .foregroundStyle(.secondary)
             if let selectedProject, fleet.machines.values.contains(where: { $0.jobs.contains { !$0.finished && $0.repo == selectedProject } }) {
@@ -389,7 +394,7 @@ private struct NewAgentSheet: View {
                     dismiss()
                 }.keyboardShortcut(.defaultAction)
                     .disabled(selectedProject == nil || !fleet.available.contains(destination)
-                              || initialTask.utf8.count > 8192)
+                              || !controlsAvailable || initialTask.utf8.count > 8192)
             }
         }.padding(26).frame(width: 480)
             .onChange(of: projects) { if selectedProject == nil { project = nil } }

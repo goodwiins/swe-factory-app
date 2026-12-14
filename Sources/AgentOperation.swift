@@ -28,8 +28,8 @@ struct AgentOperation: Identifiable {
         switch kind {
         case .prompt: !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= 8192
         case .interrupt: value.isEmpty
-        case .rename: value.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]{0,31}/) != nil
-            && !value.lowercased().hasPrefix("fjob-")
+        case .rename: value.wholeMatch(of: /[a-z][a-z0-9_-]{0,31}/) != nil
+            && !value.hasPrefix("fjob-")
         }
     }
 }
@@ -38,7 +38,14 @@ struct AgentOperationSheet: View {
     @EnvironmentObject private var fleet: Fleet
     @Environment(\.dismiss) private var dismiss
     @OperationState private var value = ""
+    @OperationState private var expired = false
     let operation: AgentOperation
+
+    private var current: Bool {
+        let target = operation.target
+        return fleet.targets.contains(target.mac.id) && target.isCurrent(on: fleet.machines[target.mac.id],
+            offline: fleet.offline.contains(target.mac.id), sameTurn: true)
+    }
 
     var body: some View {
         let target = operation.target
@@ -53,24 +60,35 @@ struct AgentOperationSheet: View {
                 Text("Sends Escape to the agent. It does not kill the process or stop its workspace.")
             case .rename:
                 TextField("New name", text: $value)
-                Text("Use up to 32 letters, digits, underscores or hyphens. Factory agents cannot be renamed.")
+                Text("Start with a lowercase letter. Use up to 32 lowercase letters, digits, underscores or hyphens. Factory reserves the fjob- prefix.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if expired || !current {
+                Text("The Mac, agent or turn changed. Close this sheet and select the agent again.")
+                    .foregroundStyle(.orange)
             }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(operation.verb) {
+                    guard current && !expired else { return }
                     fleet.perform(.control(operation.kind.rawValue, host: target.mac.host, pane: target.agent.id,
                                            proof: target.agent.proof, state: target.agent.status,
                                            sequence: target.agent.changeSequence, value: value),
                                   on: target.mac.id)
                     dismiss()
                 }
-                .disabled(!operation.valid(value) || !fleet.available.contains(target.mac.id))
+                .disabled(expired || !current || !operation.valid(value) || !fleet.available.contains(target.mac.id))
                 .buttonStyle(.borderedProminent)
             }
         }
         .padding(26)
         .frame(width: 450)
+        .onChange(of: current, initial: true) { _, valid in
+            if !valid { expired = true }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+            expired = true
+        }
     }
 }

@@ -46,8 +46,14 @@ struct Mac: Decodable, Identifiable {
     let projects: [String]
     let herdrError: String?
     let recordError: Bool
+    var probeVersion: Int? = nil
+    var capabilities: Set<String>? = nil
     enum CodingKeys: String, CodingKey {
         case host, chip, link, ram, free, source, jobs, agents, projects, herdrError, recordError
+        case probeVersion, capabilities
+    }
+    func supports(_ capability: String) -> Bool {
+        probeVersion == 1 && capabilities?.contains(capability) == true && herdrError == nil && !recordError
     }
     var name: String { id.isEmpty ? host : id }
     var memory: String { ram == 0 ? "RAM unknown" : "\(ram / 1_073_741_824) GB" }
@@ -57,6 +63,23 @@ struct Mac: Decodable, Identifiable {
         case "cache": "Dashboard · cached"
         case "loading": "Dashboard · refreshing"
         default: "Local cache · dashboard offline"
+        }
+    }
+}
+
+struct TerminalTarget: Identifiable {
+    let id = UUID()
+    let mac: Mac
+    let agent: Agent
+
+    func isCurrent(on current: Mac?, offline: Bool, sameTurn: Bool) -> Bool {
+        guard !offline, let current, current.id == mac.id, current.host == mac.host,
+              current.supports(sameTurn ? "agentControls" : "terminalV1") else { return false }
+        return current.agents.contains { candidate in
+            candidate.id == agent.id && candidate.proof == agent.proof && candidate.job == nil
+                && candidate.controlReady == true && candidate.launchPending != true
+                && ["idle", "done", "working"].contains(candidate.status)
+                && (!sameTurn || candidate.sameObservation(as: agent))
         }
     }
 }

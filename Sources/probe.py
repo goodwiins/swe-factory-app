@@ -22,6 +22,7 @@ HERDR = next((str(p) for p in (Path.home() / ".local/bin/herdr", Path("/opt/home
 JOB = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,79}")
 PANE = re.compile(r"w[A-Za-z0-9]{1,20}:p[A-Za-z0-9]{1,20}")
 TERMINAL = re.compile(r"term_[0-9a-f]{1,48}")
+PROBE_VERSION = 1
 REPO = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 CAP = 2 * 1024 * 1024
 
@@ -272,9 +273,16 @@ def herdr(*args, timeout=4):
 
 def sessions():
     doc = read_record("job-sessions.json")
-    if doc is None and not os.path.lexists(ROOT / "job-sessions.json"):
-        return {}, False
-    jobs = (doc or {}).get("jobs")
+    if doc is None:
+        # Herdr can run without Factory. Only a confirmed absence permits controls.
+        try:
+            os.lstat(ROOT / "job-sessions.json")
+        except FileNotFoundError:
+            return {}, False
+        except OSError:
+            return {}, True
+        return {}, True
+    jobs = doc.get("jobs")
     if not isinstance(jobs, dict) or doc.get("version") != 1:
         return {}, True
     records = {key: (entry["agent"], entry.get("workspace_id")) for key, entry in jobs.items()
@@ -343,8 +351,13 @@ def inventory(records, *, for_control=False):
                                                  for other in raw) == 1),
                            **activity_fields(a, state)))
         if for_control:
-            agents[-1]["terminal"] = terminal
+            agents[-1].update(terminal=terminal, generation=agent_generation(a))
     return agents
+
+
+def agent_generation(agent):
+    return [agent.get(key) for key in ("pane_id", "workspace_id", "terminal_id", "agent_session",
+                                       "name", "agent", "agent_status", "state_change_seq", "launch_pending")]
 
 
 def projects():
@@ -400,7 +413,9 @@ def snapshot():
             row["drift"] = True
     if data and isinstance(data.get("command"), dict) and data["command"].get("status") == "loading":
         source = "loading"
+    capabilities = [] if error or record_error else ["agentControls", "terminalV1"]
     return dict(hardware(), source=source, jobs=list(jobs.values()), agents=agents,
+                probeVersion=PROBE_VERSION, capabilities=capabilities,
                 projects=sorted(projects()), herdrError=error, recordError=record_error)
 
 
@@ -431,6 +446,11 @@ def selected_agent(host, pane, proof):
         raise RuntimeError("Only independent agents with a stable terminal can be controlled here.")
     if agent["launchPending"] or agent["status"] not in ("idle", "done", "working"):
         raise RuntimeError("Agent is blocked or not ready for input.")
+    current = herdr("agent", "get", pane).get("agent")
+    if not isinstance(current, dict) or agent_generation(current) != agent["generation"]:
+        raise RuntimeError("Agent or turn changed during verification. Select it again.")
+    if sessions() != (records, False):
+        raise RuntimeError("Factory ownership changed. Refresh before trying again.")
     return agent
 
 
@@ -439,6 +459,7 @@ def attach(host, pane, proof):
     if not all(os.isatty(fd) for fd in (0, 1, 2)) or not HERDR:
         raise RuntimeError("Herdr attachment requires a live terminal.")
     try:
+        os.write(1, b"\x1efactory-pty-v1:" + proof.encode("ascii") + b"\x1f")
         os.execv(HERDR, [HERDR, "terminal", "attach", agent["terminal"]])
     except OSError:
         raise RuntimeError("Could not open the Herdr client.") from None
@@ -460,7 +481,8 @@ def control(action, host, pane, proof, expected_state, sequence, value):
         args, message = ("prompt", pane, prompt_text(value)), "Task sent to Herdr."
     elif action == "interrupt" and state == "working" and value == "":
         args, message = ("send-keys", pane, "esc"), "Escape sent. The agent was not stopped."
-    elif action == "rename" and isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", value) and not value.casefold().startswith("fjob-"):
+    elif (action == "rename" and isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", value)
+          and not value.startswith("fjob-")):
         args, message = ("rename", pane, value), "Agent renamed in Herdr."
     else:
         raise RuntimeError("Action is unavailable for this agent, or the name is invalid.")
@@ -473,7 +495,7 @@ def start(kind, project, nonce, *, host=None, initial=""):
         raise RuntimeError("The target Mac changed. Refresh before trying again.")
     if initial != "":
         prompt_text(initial)
-    if host is not None and sessions()[1]:
+    if sessions()[1]:
         raise RuntimeError("Factory ownership could not be checked on this Mac.")
     if kind not in ("codex", "claude"):
         raise RuntimeError("Choose Codex or Claude Code.")

@@ -45,7 +45,7 @@ Factory installation adds jobs and job-to-agent matching.
 - **[New Agent](docs/screenshots/README.md#new-agent)** opens a separate Herdr workspace in a Factory project on the selected Mac. An optional initial task is sent only after Herdr confirms the new agent and the reader verifies its identity and state.
 - Select an independent agent in **All agents** or its Mac's agent list. **Send Task** is available when idle or done; **Interrupt…** asks before sending Escape to a running turn, without killing it. **Rename…** changes only the Herdr name.
 - **Open Terminal** explicitly attaches to the selected Herdr terminal over a live PTY, locally or through a saved SSH connection. **Detach and Close** leaves the agent running. A disconnected terminal never reconnects automatically. The app doesn't record the stream or send it to notifications; the agent and Herdr retain their own normal history.
-- Factory-managed, blocked, offline, and unverified agents cannot use these controls. After an unconfirmed action, check Herdr before trying again. The app does not resend actions or approve jobs.
+- Factory-managed, blocked, offline, and unverified agents cannot use these controls. If a turn changes or the Mac disconnects while a task or confirmation sheet is open, close the sheet and select the agent again. Sleep detaches the terminal. After an unconfirmed action, check Herdr before trying again. The app does not resend actions or approve jobs.
 
 ## Build from source
 
@@ -188,14 +188,16 @@ forwarding. Only add Macs you trust.
 ```sh
 ./test.sh
 # Optional: test a real SSH PTY with a disposable loopback sshd and fake agent.
-/usr/bin/python3 -ISB Tests/pty_check.py --ssh
+/usr/bin/python3 -ISB Tests/pty_check.py --swift --ssh
 # Optional read-only connection check after the tests build the Swift client.
 .build/model-tests Sources/probe.py work-laptop
 ```
 
 Build with Swift 6.2 or later. SwiftPM locks SwiftTerm; Sparkle remains a pinned framework.
 The default tests use a temporary Factory tree, a loopback HTTP fixture,
-a disposable Herdr API socket, isolated PTYs, and Swift fixtures. The optional check reads hardware only. The [app plan](PLAN.md)
+a disposable Herdr API socket when Herdr 0.9.1 is present, isolated SwiftTerm PTYs, and signed update fixtures.
+The optional SSH test uses a loopback server and twenty forced disconnects. The separate hardware check reads hardware only.
+See [verification coverage](docs/agent-controls-verification.md) for the remaining hardware tests. The [app plan](PLAN.md)
 describes the architecture and follow-up work.
 
 With Herdr 0.9.1 installed, the suite also exercises its CLI against a
