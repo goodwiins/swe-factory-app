@@ -1,0 +1,186 @@
+"""Synthetic Factory trees and Herdr. Never run a live agent or installed helper."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Sources"))
+import probe
+
+
+read_api = probe.dashboard
+JOB = "2026-12-14-fix-search"
+NAME = "fjob-fix-search-abcd"
+NONCE = "0123456789ab"
+
+
+class ProbeTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.agents = [dict(name=NAME, workspace_id="wB", pane_id="wB:p1", terminal_id="t2",
+                            agent_status="working", agent="claude", agent_session={"value": "secret"})]
+        self.spaces = [dict(workspace_id="wB", label=NAME)]
+        self.records = {JOB: dict(agent=NAME, workspace_id="wB")}
+        self.put("job-sessions.json", dict(version=1, jobs=self.records))
+        self.calls = []
+        for key, value in (("ROOT", self.root), ("dashboard", lambda: None),
+                           ("hardware", lambda: {}), ("herdr", self.fake)):
+            p = patch.object(probe, key, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def put(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(json.dumps(data))
+        return path
+
+    def fake(self, *args, **kwargs):
+        self.calls.append(args)
+        if args == ("agent", "list"):
+            return {"agents": self.agents}
+        if args == ("workspace", "list"):
+            return {"workspaces": self.spaces}
+        if args[:2] == ("agent", "focus"):
+            return {"agent": {"pane_id": args[2]}}
+        if args[:2] == ("workspace", "create"):
+            self.spaces.append(dict(label=args[3], workspace_id="w2"))
+            return {"root_pane": {"pane_id": "w2:p1"}}
+        if args[:2] == ("agent", "start"):
+            return {"agent": {"name": args[2], "pane_id": args[6]}}
+        self.fail(args)
+
+    def test_cache_keeps_fields_and_records_separate(self):
+        self.put("jobs/" + JOB + "/job.json", {"cache": dict(phase="review", request="Search",
+                 linear="DEV-1", pr=34, write_token="secret", pr_url="file:///secret")})
+        data = probe.snapshot()
+        self.assertNotIn("secret", json.dumps(data))
+        self.assertEqual(data["source"], "offline")
+        self.assertEqual(data["jobs"][0]["phase"], "review")
+        self.assertEqual(data["agents"][0]["job"], JOB)
+        self.assertEqual(data["jobs"][0]["record"], NAME)
+
+    def test_loopback_dashboard_contract(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path != "/api/jobs":
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("X-Factory-UI-Version", "fixture")
+                self.end_headers()
+                row = dict(id=JOB, title="Test", phase="review", live=True, lease_state="stale",
+                           linear="DEV-42", linear_url="https://linear.app/example/issue/DEV-42")
+                self.wfile.write(json.dumps(dict(source="live", rows=[row])).encode())
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as srv:
+            thread = threading.Thread(target=srv.handle_request, daemon=True)
+            thread.start()
+            data = read_api(srv.server_port)
+            thread.join(timeout=2)
+        with patch.object(probe, "dashboard", return_value=data):
+            job = probe.snapshot()["jobs"][0]
+        self.assertEqual((job["title"], job["phase"], job["lease"]), ("Test", "review", "stale"))
+        self.assertTrue(job["live"])
+        self.assertEqual(job["issueURL"], "https://linear.app/example/issue/DEV-42")
+
+    def test_untrusted_issue_links_stay_plain_text(self):
+        for url in ("https://example.com/issue/DEV-1", "https://linear.app/demo/issue/DEV-99", "file:///tmp"):
+            row = probe.job_row(dict(id=JOB, linear="DEV-1", linear_url=url), "live")
+            self.assertIsNone(row["issueURL"])
+            self.assertEqual(row["issue"], "DEV-1")
+
+    def test_live_and_api_only(self):
+        link = "https://github.com/example/repo/pull/7"
+        api = dict(source="live", rows=[dict(id=JOB, group="live-only", phase="pr-open", live=True,
+                   pr=7, pr_url=link, lease_state="free", checks={"state": "fail"})])
+        with patch.object(probe, "dashboard", return_value=api):
+            job = probe.snapshot()["jobs"][0]
+        self.assertEqual((job["live"], job["prURL"], job["ci"]), (True, link, "fail"))
+        self.assertIsNone(probe.job_row(dict(id=JOB, pr=7, pr_url="file:///tmp"), "live")["prURL"])
+
+    def test_unnamed_and_reused_names(self):
+        other = dict(workspace_id="wC", pane_id="wC:p2", terminal_id="t3", agent="codex")
+        self.agents.append(other)
+        self.assertEqual(len(probe.snapshot()["agents"]), 2)
+        other["name"] = NAME
+        self.assertTrue(probe.snapshot()["jobs"][0]["drift"])
+        self.assertTrue(all(a["job"] is None for a in probe.snapshot()["agents"]))
+
+    def test_focus_rechecks_and_accepts_state_change(self):
+        proof = probe.snapshot()["agents"][0]["proof"]
+        self.agents[0]["agent_status"] = "done"
+        probe.focus(proof)
+        self.assertEqual(self.calls[-1], ("agent", "focus", "wB:p1"))
+        self.agents[0]["terminal_id"] = "t7"
+        with self.assertRaises(RuntimeError):
+            probe.focus(proof)
+        self.assertEqual(sum(c[:2] == ("agent", "focus") for c in self.calls), 1)
+
+    def test_replacement_in_same_pane_requires_a_new_selection(self):
+        proof = probe.snapshot()["agents"][0]["proof"]
+        self.agents[0]["agent_session"] = {"value": "new"}
+        with self.assertRaises(RuntimeError):
+            probe.focus(proof)
+        self.assertFalse(any(c[:2] == ("agent", "focus") for c in self.calls))
+
+    def test_drift_never_links_or_focuses_old_target(self):
+        proof = probe.snapshot()["agents"][0]["proof"]
+        self.spaces[0]["label"] = "repurposed"
+        self.assertTrue(probe.snapshot()["jobs"][0]["drift"])
+        with self.assertRaises(RuntimeError):
+            probe.focus(proof)
+        self.assertEqual(self.calls[-1], ("workspace", "list"))
+
+    def test_partial_failure_does_not_claim_drift(self):
+        with patch.object(probe, "herdr", side_effect=RuntimeError("unreachable")):
+            result = probe.snapshot()
+        self.assertNotIn("drift", result["jobs"][0])
+        self.assertEqual(result["herdrError"], "unreachable")
+
+    def test_invalid_or_linked_records(self):
+        (self.root / "job-sessions.json").write_text('{"jobs": []}')
+        self.assertTrue(probe.snapshot()["recordError"])
+        linked = self.put("target", dict(version=1, jobs=self.records))
+        (self.root / "job-sessions.json").unlink()
+        (self.root / "job-sessions.json").symlink_to(linked)
+        self.assertTrue(probe.snapshot()["recordError"])
+        os.link(linked, self.root / "hardlink")
+        self.assertIsNone(probe.read_record("hardlink"))
+
+    def test_both_runtimes_start_separate_unprompted_sessions(self):
+        self.put("repos/project.json", dict(name="project", path=str(self.root)))
+        for runtime in ("claude", "codex"):
+            probe.start(runtime, "project", NONCE)
+            name = "desk-" + runtime + "-" + NONCE
+            self.assertEqual(self.calls[-2], ("workspace", "create", "--label", name, "--cwd", str(self.root), "--no-focus"))
+            self.assertEqual(self.calls[-1], ("agent", "start", name, "--kind", runtime, "--pane", "w2:p1", "--timeout", "30000"))
+            probe.start(runtime, "project", NONCE)
+            self.assertEqual(self.calls[-1], ("workspace", "list"))
+
+    def test_bad_launch_arguments_never_reach_herdr(self):
+        for args in (("shell", "_", NONCE), ("codex", "../../", NONCE), ("claude", "_", "wrong")):
+            with self.assertRaises(RuntimeError):
+                probe.start(*args)
+        self.assertEqual(self.calls, [])
+
+    def test_no_duplicate_after_lost_start_reply(self):
+        def lost(*args, **kwargs):
+            if args[:2] == ("agent", "start"):
+                raise RuntimeError()
+            return self.fake(*args, **kwargs)
+        with patch.object(probe, "herdr", lost), self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+            probe.start("claude", "_", NONCE)
+        self.assertIn("exists", probe.start("claude", "_", NONCE)["message"])
+        self.assertEqual(sum(c[:2] == ("workspace", "create") for c in self.calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

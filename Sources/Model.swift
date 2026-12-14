@@ -1,0 +1,168 @@
+import Foundation
+
+struct Job: Decodable, Identifiable {
+    let id, title, issue, repo, phase, hold, home, lease, ci: String
+    let pr, round: Int?
+    let prURL, issueURL, record: String?
+    let live: Bool
+    let drift: Bool?
+    var finished: Bool { ["closed", "merged", "abandoned"].contains(phase) }
+    var needsHelp: Bool { !finished && (["blocked", "escalated"].contains(phase) || !hold.isEmpty || ci == "fail" || lease == "stale" || drift == true) }
+    var heading: String { title.isEmpty ? id : title }
+    var phaseName: String { phase == "pr-open" ? "PR open" : phase.capitalized }
+}
+
+struct Agent: Decodable, Identifiable {
+    let id, name, kind, status, workspace, proof: String
+    let job: String?
+    let focused: Bool
+    var heading: String { name.isEmpty ? "\(kind) · \(id)" : name }
+}
+
+struct Mac: Decodable, Identifiable {
+    var id = ""
+    let host, chip, link, source: String
+    let ram: Int64
+    let free: Int?
+    let jobs: [Job]
+    let agents: [Agent]
+    let projects: [String]
+    let herdrError: String?
+    let recordError: Bool
+    enum CodingKeys: String, CodingKey {
+        case host, chip, link, ram, free, source, jobs, agents, projects, herdrError, recordError
+    }
+    var name: String { id.isEmpty ? host : id }
+    var memory: String { ram == 0 ? "RAM unknown" : "\(ram / 1_073_741_824) GB" }
+    var sourceName: String {
+        switch source {
+        case "live": "Dashboard · live"
+        case "cache": "Dashboard · cached"
+        case "loading": "Dashboard · refreshing"
+        default: "Local cache · dashboard offline"
+        }
+    }
+}
+
+enum SectionID: String, CaseIterable, Identifiable {
+    case queue = "Active jobs", needs = "Needs you", prs = "Pull requests", history = "Finished"
+    case agents = "All agents", blocked = "Blocked", machines = "Macs"
+    var id: Self { self }
+    var icon: String {
+        switch self {
+        case .queue: "tray.full"
+        case .needs: "hand.raised"
+        case .prs: "arrow.triangle.pull"
+        case .history: "checkmark.circle"
+        case .agents: "terminal"
+        case .blocked: "pause.circle"
+        case .machines: "desktopcomputer"
+        }
+    }
+    var showsAgents: Bool { self == .agents || self == .blocked }
+}
+
+struct Item: Identifiable {
+    let mac: Mac
+    let job: Job?
+    let agent: Agent?
+    let isAgent: Bool
+    var id: String { mac.id + (isAgent ? "/agent/" + (agent?.id ?? "") : "/job/" + (job?.id ?? "")) }
+    var attention: Bool { job?.needsHelp == true || agent?.status == "blocked" }
+    var heading: String { isAgent ? agent?.heading ?? "" : job?.heading ?? "" }
+    var search: String {
+        [mac.name, job?.title, job?.id, job?.repo, job?.issue, job?.phase,
+         job?.pr.map { "#\($0)" }, agent?.kind, agent?.name, agent?.workspace, agent?.status]
+            .compactMap { $0 }.joined(separator: " ")
+    }
+
+    func belongs(to section: SectionID) -> Bool {
+        if isAgent { return section == .agents || (section == .blocked && agent?.status == "blocked") }
+        guard let job else { return false }
+        switch section {
+        case .queue: return !job.finished
+        case .needs: return attention && !job.finished
+        case .prs: return !job.finished && job.pr != nil
+        case .history: return job.finished
+        default: return false
+        }
+    }
+
+    static func all(_ mac: Mac) -> [Item] {
+        let jobs = mac.jobs.map { job in
+            Item(mac: mac, job: job, agent: mac.agents.first { $0.job == job.id }, isAgent: false)
+        }
+        let agents = mac.agents.map { a in
+            Item(mac: mac, job: mac.jobs.first { $0.id == a.job }, agent: a, isAgent: true)
+        }
+        return jobs + agents
+    }
+}
+
+struct Failure: LocalizedError {
+    let errorDescription: String?
+    init(_ text: String) { errorDescription = text }
+}
+
+enum Action: Sendable {
+    case snapshot, hardware, focus(String), start(String, String, String)
+    var arguments: [String] {
+        switch self {
+        case .snapshot: ["snapshot"]
+        case .hardware: ["hardware"]
+        case .focus(let proof): ["focus", proof]
+        case .start(let kind, let repo, let nonce): ["start", kind, repo, nonce]
+        }
+    }
+}
+
+struct Probe {
+    // SSH joins remote command arguments with spaces. No raw user text, labels
+    // or paths belong in the remote command. The destination is a separate argv.
+    static func valid(_ target: String) -> Bool {
+        target.count <= 150 && target.wholeMatch(of: /(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]*/) != nil
+    }
+
+    static func run(_ action: Action, on target: String, script: URL) throws -> Data {
+        let task = Process()
+        let args = action.arguments
+        guard args.allSatisfy({ $0.wholeMatch(of: /[a-z0-9_][a-z0-9_-]{0,63}/) != nil }) else {
+            throw Failure("Invalid action.")
+        }
+        if target.isEmpty {
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            task.arguments = ["-ISB", script.path] + args
+            task.standardInput = FileHandle.nullDevice
+        } else {
+            guard valid(target) else { throw Failure("Enter an SSH alias or user@address.") }
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+            task.arguments = ["-T", "-S", "none", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes",
+                              "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes",
+                              "-o", "ForwardAgent=no", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+                              "--", target, "/usr/bin/python3", "-ISB", "-"] + args
+            task.standardInput = try FileHandle(forReadingFrom: script)
+        }
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = FileHandle.nullDevice
+        try task.run()
+        let deadline = DispatchWorkItem { if task.isRunning { task.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + (args[0] == "start" ? 55 : 25), execute: deadline)
+        defer { deadline.cancel() }
+        var output = Data()
+        while let part = try pipe.fileHandleForReading.read(upToCount: 65536), !part.isEmpty {
+            guard output.count + part.count <= 8 * 1024 * 1024 else {
+                task.terminate()
+                throw Failure("Mac returned more than 8 MB.")
+            }
+            output.append(part)
+        }
+        task.waitUntilExit()
+        guard task.terminationStatus == 0 else {
+            if !target.isEmpty && task.terminationStatus != 255 { throw Failure("The status reader on \(target) failed. Check Python 3 and the Command Line Tools.") }
+            throw Failure(target.isEmpty ? "Check that the Command Line Tools are installed." :
+                          "Check the Thunderbolt connection, trusted SSH login and Python 3 on \(target).")
+        }
+        return output
+    }
+}

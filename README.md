@@ -1,0 +1,95 @@
+# SWE Factory for Mac
+
+Use one native window to see which jobs need attention, find their Herdr agents
+and launch independent Codex or Claude Code sessions on a Mac you choose.
+Each Mac runs its own processes and uses its own RAM. The connection can use
+Thunderbolt networking, Ethernet or Wi-Fi.
+
+![SWE Factory showing synthetic jobs and an agent waiting for input](docs/jobs.png)
+
+You can use the agent and Mac views with Herdr alone. Connecting a SWE
+Factory installation adds jobs and job-to-agent matching.
+
+## Build and open
+
+On a Mac with macOS 14 or later and Swift 6 Command Line Tools, run the
+following from the repository root.
+
+```sh
+./build.sh
+open ".build/SWE Factory.app"
+```
+
+The resulting bundle is ad hoc signed for local use. It can be copied to
+`~/Applications`. It runs the included Python reader with the system
+`/usr/bin/python3`. A full Xcode installation is unnecessary.
+
+## Connect a Mac
+
+1. Connect the two Macs and verify the desired IP route. For Thunderbolt,
+   use the IP of the destination Mac's Thunderbolt interface or an SSH alias
+   for that address. Keep existing network services in place.
+2. Use a trusted, noninteractive SSH login to the destination. Apple's
+   [Remote Login guide](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac)
+   explains how to give a specific account access. The app cannot accept
+   a new host key, enroll an account or prompt for a password.
+3. Choose **Add Mac** and enter the SSH alias or `user@address`. The Macs
+   view shows the destination's return route, chip, physical memory, and
+   system-wide free percentage from `memory_pressure -Q`. The percentage is
+   the system's estimate, not a guarantee of available capacity. The
+   interface name alone does not indicate the negotiated cable speed.
+
+The app sends its reader over SSH stdin on each poll. It installs no service
+on the other Mac. Each destination needs `/usr/bin/python3` and the tools
+for the features you use. The local and remote Macs are polled independently
+every 15 seconds while the window is open. A failed poll retains the previous
+reading and disables actions for that Mac. **Disconnect Mac** removes the
+destination without stopping work on it.
+
+## Jobs and agents
+
+- **Jobs** reads the optional SWE Factory web dashboard on each Mac
+  at `http://127.0.0.1:9417/api/jobs`. The server stays bound to loopback.
+  Start your existing dashboard on each Mac where you want live job state
+  and PR checks. If it is unavailable, the reader falls back to local
+  job caches and session records. The app labels the source. The same job
+  reported by two Macs has two machine-specific entries in **All Macs**.
+- **Needs you** highlights holds, escalations, blocked jobs and agents,
+  failing checks, stale leases and unmatched session records. An offline
+  Herdr daemon does not establish that a workspace has gone away.
+- **All agents** includes unnamed Herdr panes. The app looks for the Herdr
+  CLI at `~/.local/bin/herdr`, `/opt/homebrew/bin/herdr` or
+  `/usr/local/bin/herdr`. Have a Herdr session running on each target.
+  The integration targets the Herdr 0.9.1 CLI. It matches a Factory record
+  only when the workspace ID, label and unique agent name agree.
+- **Focus in Herdr** rechecks the pane and agent association, then switches
+  the selected Mac's Herdr focus. It does not stream the terminal to this
+  window. Herdr may mark a completed agent as seen.
+- **New Agent** (⌘N) creates a separate unfocused workspace in the chosen
+  Mac's home directory or a registered repository. The corresponding runtime
+  must be installed and signed in there. No prompt, approval, worktree or
+  Factory lease is created. A repository folder is shared with any other
+  work in that checkout. On a lost response, the next attempt for the same
+  Mac, runtime and folder checks the previous name first. Check Herdr before
+  retrying. A partial launch can leave an empty workspace.
+
+The app stores SSH destinations and identifiers for unconfirmed launches in
+its preferences. It does not save job snapshots or terminal contents to disk.
+Its use of SSH honors the local user's SSH configuration and disables agent
+forwarding. Only add Macs you trust.
+
+## Verification
+
+```sh
+./test.sh
+# Optional read-only connection check after the tests build the Swift client.
+.build/model-tests Sources/probe.py work-laptop
+```
+
+The default tests use a temporary Factory tree, a loopback HTTP fixture,
+simulated Herdr calls, and a Swift fixture for two Macs. The optional check reads hardware only. The [app plan](PLAN.md)
+describes the architecture and follow-up work.
+
+With Herdr 0.9.1 installed, the suite also exercises its CLI against a
+temporary Unix socket and synthetic responses, including the Claude Code
+and Codex launch sequences. Other CLI versions skip this protocol check.
