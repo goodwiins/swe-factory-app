@@ -96,7 +96,8 @@ def hardware():
     link = "This Mac"
     if os.getenv("SSH_CONNECTION"):
         peer = os.environ["SSH_CONNECTION"].split()[0]
-        route = metric("/sbin/route", "-n", "get", peer)
+        # route(8) reads a bare destination as IPv4 and rejects an IPv6 peer.
+        route = metric("/sbin/route", "-n", "get", *(["-inet6"] if ":" in peer else []), peer)
         dev = re.search(r"interface: (\w+)", route)
         ports = metric("/usr/sbin/networksetup", "-listallhardwareports")
         label = "SSH"

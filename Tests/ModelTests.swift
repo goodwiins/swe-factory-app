@@ -171,6 +171,18 @@ struct ModelTests {
             let rejected = try? Probe.run(bad, on: "", script: probe)
             precondition(rejected == nil)
         }
+        for option in ["-a", "-x", "PermitLocalCommand=no"] {
+            precondition(Probe.sshOptions.contains(option) && remoteAttach.args.filter { $0 == option }.count == 1)
+        }
+        let slow = FileManager.default.temporaryDirectory.appendingPathComponent("factory-slow-\(UUID().uuidString).py")
+        try Data("import time\ntime.sleep(30)\n".utf8).write(to: slow)
+        defer { try? FileManager.default.removeItem(at: slow) }
+        do {
+            _ = try Probe.run(.snapshot, on: "", script: slow, timeout: 1)
+            preconditionFailure("A reader that never answers must fail")
+        } catch {
+            precondition(error.localizedDescription.contains("did not answer"), error.localizedDescription)
+        }
         let data = try Probe.run(.snapshot, on: "", script: probe)
         let local = try JSONDecoder().decode(Mac.self, from: data)
         var remote = local

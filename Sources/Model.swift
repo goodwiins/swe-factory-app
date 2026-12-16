@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct Job: Decodable, Identifiable {
     let id, title, issue, repo, phase, hold, home, lease, ci: String
@@ -274,7 +275,8 @@ struct Probe {
         target.count <= 150 && target.wholeMatch(of: /(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]*/) != nil
     }
 
-    static let sshOptions = ["-S", "none", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes",
+    static let sshOptions = ["-a", "-x", "-o", "PermitLocalCommand=no",
+                             "-S", "none", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes",
                              "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes",
                              "-o", "ForwardAgent=no", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
 
@@ -295,12 +297,12 @@ struct Probe {
         }
         guard valid(target) else { throw Failure("Invalid saved SSH destination.") }
         let quotedHost = "'" + host.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        return ("/usr/bin/ssh", ["-tt", "-e", "none", "-a", "-x", "-o", "PermitLocalCommand=no"]
+        return ("/usr/bin/ssh", ["-tt", "-e", "none"]
                 + sshOptions + ["--", target]
                 + (try remoteReader(script)) + ["attach", quotedHost, pane, proof])
     }
 
-    static func run(_ action: Action, on target: String, script: URL) throws -> Data {
+    static func run(_ action: Action, on target: String, script: URL, timeout: TimeInterval? = nil) throws -> Data {
         let task = Process()
         let args = action.arguments
         let validArguments: Bool
@@ -338,8 +340,16 @@ struct Probe {
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
         try task.run()
-        let deadline = DispatchWorkItem { if task.isRunning { task.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + (action.input?.first == "start" ? 80 : 25), execute: deadline)
+        // ssh turns SIGTERM into exit status 255, so the exit status alone cannot identify a timeout.
+        let expired = OSAllocatedUnfairLock(initialState: false)
+        let deadline = DispatchWorkItem {
+            if task.isRunning {
+                expired.withLock { $0 = true }
+                task.terminate()
+            }
+        }
+        let limit = timeout ?? (action.input?.first == "start" ? 80 : 25)
+        DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: deadline)
         defer { deadline.cancel() }
         if let input {
             defer { try? inputPipe.fileHandleForWriting.close() }
@@ -354,6 +364,9 @@ struct Probe {
             output.append(part)
         }
         task.waitUntilExit()
+        guard !expired.withLock({ $0 }) else {
+            throw Failure("\(target.isEmpty ? "This Mac" : target) did not answer within \(Int(limit)) seconds. Check Herdr and the connection, then refresh.")
+        }
         guard task.terminationStatus == 0 else {
             if !target.isEmpty && task.terminationStatus != 255 { throw Failure("The status reader on \(target) failed. Check Python 3 and the Command Line Tools.") }
             throw Failure(target.isEmpty ? "Check that the Command Line Tools are installed." :
