@@ -1,12 +1,13 @@
-## Manage Herdr agents in SWE Factory 0.5.0
+## SWE Factory 0.5.1
 
-- Press **⌘N**, choose a Mac and select one of its available Factory projects. If there is only one project, the app selects it for you. New agents can no longer start in your home directory.
-- Start Codex or Claude Code with an optional first task. In **All agents**, select an independent agent to send a follow-up task, rename it or interrupt a running turn with Escape.
-- **Open Terminal** streams the selected agent’s terminal locally or over SSH. **Detach and Close** leaves the agent running. After a disconnect, check Herdr before reconnecting or retrying a task.
+- Before sending the first task, SWE Factory checks that the agent, session and turn still match the launch. If any of them changed, check Herdr before sending the task yourself.
+- After a lost reply, retrying the same launch checks for an existing workspace. Recovering an existing agent leaves its task alone.
+- Active jobs, review history and decisions now recognize the full range of Factory job IDs.
+- The app discards outdated Mac readings after agent actions, reports reader timeouts and recognizes IPv6 return routes.
 
 These controls require a verified independent agent. Factory-managed jobs keep their existing ownership and approval process. The app disables controls when it cannot verify ownership.
 
-The embedded terminal is a preview. Simultaneous viewers and physical network interruptions still need testing on two Macs. See the [verification notes](https://github.com/goodwiins/swe-factory-app/blob/v0.5.0/docs/agent-controls-verification.md).
+The embedded terminal is a preview. Simultaneous viewers and physical network interruptions still need testing on two Macs. See the [verification notes](https://github.com/goodwiins/swe-factory-app/blob/v0.5.1/docs/agent-controls-verification.md).
 
 ## Install on an Apple silicon Mac
 
