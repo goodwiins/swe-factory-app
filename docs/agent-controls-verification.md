@@ -10,6 +10,26 @@ Local work on `codex/agent-controls`, based on `bf3bf1a` (0.4.0 build 6). No ver
 - `./build.sh` and `./Tools/package.sh`: pinned SwiftTerm license, ad-hoc app signature, Sparkle framework and startup check, and local DMG verification. No update-feed signing, notarization, or release was performed.
 - `bash Tools/capture-gallery.sh`: native terminal and launch-sheet captures from compiled-in sample data. The temporary gallery app uses a separate bundle ID and cannot call the live reader.
 
+## Launch recovery and dashboard follow-up
+
+On the post-PR #3 tree, `Tests/test_probe.py` covers a replaced session,
+changed turn, readiness lost before dispatch, invalid retry targets and
+overlapping workspace creation. A separate check with two Python processes
+sharing a temporary home and fake Herdr observed one workspace creation
+request and one deferred retry. The empty lock file contains no task text.
+This coordinates probes using the same launch ID on the same Mac. Herdr
+still has no atomic compare-and-send operation.
+
+`Tests/cli_check.py` exercises first-task delivery and retry without replay for
+Claude and Codex against the Herdr 0.9.1 CLI with a disposable socket. The
+fixture omits the false pending flag as Herdr does.
+
+`python3 -ISB Tests/dashboard_check.py /path/to/swe-factory` passed against
+engine commit `d375fbb`. It checks six synthetic IDs, including uppercase,
+dot, underscore and length boundaries, through the dashboard's actual HTTP
+list, history and decision routes. It uses a temporary job tree, loopback
+server and fake command runner. Older dashboards may still omit those jobs.
+
 ## Reader compatibility
 
 Snapshot version 1 advertises `agentControls` and `terminalV1` when Herdr inventory and Factory ownership checks succeed. A missing Factory installation is supported. Unknown or absent versions leave the inventory readable and disable the new controls. These flags describe the bundled reader. They do not negotiate a private engine API or guarantee that a particular terminal will accept a client.

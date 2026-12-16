@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
@@ -24,6 +25,9 @@ class ProbeTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+        home = patch.dict(os.environ, HOME=str(self.root / "home"))
+        home.start()
+        self.addCleanup(home.stop)
         self.agents = [dict(name=NAME, workspace_id="wB", pane_id="wB:p1", terminal_id="term_2",
                             agent_status="working", agent="claude", agent_session={"value": "secret"})]
         self.spaces = [dict(workspace_id="wB", label=NAME)]
@@ -56,8 +60,13 @@ class ProbeTest(unittest.TestCase):
             self.spaces.append(dict(label=args[3], workspace_id="w2"))
             return {"root_pane": {"pane_id": "w2:p1"}}
         if args[:2] == ("agent", "start"):
-            return {"agent": {"name": args[2], "pane_id": args[6]}}
+            return {"agent": self.launched(args[2], args[4])}
         self.fail(args)
+
+    def launched(self, name, kind="codex"):
+        return dict(name=name, agent=kind, workspace_id="w2", pane_id="w2:p1", terminal_id="term_1234",
+                    agent_status="idle", state_change_seq=1, interactive_ready=True, launch_pending=False,
+                    agent_session={"value": "original"})
 
     def add_independent(self, state="idle"):
         self.spaces.append(dict(workspace_id="wA", label="Review"))
@@ -195,8 +204,7 @@ class ProbeTest(unittest.TestCase):
         def start_double(*args, **kwargs):
             if args[:2] == ("agent", "start"):
                 self.calls.append(args)
-                self.agents.append(dict(name=args[2], pane_id=args[6], workspace_id="w2",
-                                        terminal_id="term_1234", agent="codex", agent_status="idle"))
+                self.agents.append(self.launched(args[2]))
                 return {"agent": self.agents[-1].copy()}
             return original(*args, **kwargs)
 
@@ -207,6 +215,46 @@ class ProbeTest(unittest.TestCase):
             reply = probe.start("codex", "demo", NONCE, host="Sample", initial="Do not replay")
             self.assertIn("No duplicate", reply["message"])
             self.assertEqual(sum(call[:2] == ("agent", "prompt") for call in self.calls), 1)
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_initial_task_pins_start_receipt(self, hostname):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        for change in (dict(agent_session={"value": "replacement"}), dict(state_change_seq=2),
+                       dict(terminal_id="term_999"), dict(interactive_ready=False), dict(agent_status="blocked")):
+            def launch(*args, **kwargs):
+                reply = self.fake(*args, **kwargs)
+                if args[:2] == ("agent", "start"):
+                    self.agents.append(dict(reply["agent"], **change))
+                return reply
+
+            with self.subTest(change=change), patch.object(probe, "herdr", side_effect=launch):
+                self.agents, self.spaces = self.agents[:1], self.spaces[:1]
+                self.calls.clear()
+                result = probe.start("codex", "demo", NONCE, host="Sample", initial="synthetic")
+                self.assertIn("unconfirmed", result["message"])
+                self.assertFalse(any(call[:2] == ("agent", "prompt") for call in self.calls))
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_initial_task_rechecks_readiness_before_dispatch(self, hostname):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        reads = 0
+
+        def launch(*args, **kwargs):
+            nonlocal reads
+            reply = self.fake(*args, **kwargs)
+            if args[:2] == ("agent", "start"):
+                self.agents.append(reply["agent"].copy())
+            if args[:2] == ("agent", "list") and len(self.agents) == 2:
+                reads += 1
+                if reads == 2:
+                    self.agents[-1]["interactive_ready"] = False
+            return reply
+
+        with patch.object(probe, "herdr", side_effect=launch):
+            reply = probe.start("codex", "demo", NONCE, host="Sample", initial="synthetic")
+        self.assertEqual(reads, 2)
+        self.assertIn("unconfirmed", reply["message"])
+        self.assertFalse(any(call[:2] == ("agent", "prompt") for call in self.calls))
 
     def test_cache_keeps_fields_and_records_separate(self):
         self.put("jobs/" + JOB + "/job.json", {"cache": dict(phase="review", request="Search",
@@ -528,10 +576,47 @@ class ProbeTest(unittest.TestCase):
             self.assertNotIn("confirmedLaunch", reply)
         self.agents.append(dict(name="desk-claude-" + NONCE, workspace_id="w2", agent="claude", launch_pending=True))
         self.assertIn("error", probe.start("claude", "demo", NONCE))
-        self.agents[-1].update(launch_pending=False)
+        self.agents[-1] = self.launched("desk-claude-" + NONCE, "claude")
         reply = probe.start("claude", "demo", NONCE, initial="Never replay")
         self.assertEqual(reply["confirmedLaunch"], NONCE)
         self.assertFalse(any(call[:2] == ("agent", "prompt") for call in self.calls))
+        self.assertEqual(sum(c[:2] == ("workspace", "create") for c in self.calls), 1)
+
+    def test_retry_requires_unambiguous_ready_agent(self):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        name = "desk-codex-" + NONCE
+        self.spaces = [dict(workspace_id="w2", label=name)]
+        agent = self.launched(name)
+        for change in (dict(agent_status="unknown"), dict(interactive_ready=False), dict(launch_pending=True),
+                       dict(terminal_id=None), dict(pane_id="w9:p1"), dict(agent_status="failed")):
+            with self.subTest(change=change):
+                self.agents = [dict(agent, **change)]
+                self.assertNotIn("confirmedLaunch", probe.start("codex", "demo", NONCE))
+        self.agents = [agent, dict(agent)]
+        self.assertNotIn("confirmedLaunch", probe.start("codex", "demo", NONCE))
+        self.agents = [dict(agent, agent_status="working", interactive_ready=False)]
+        self.assertEqual(probe.start("codex", "demo", NONCE)["confirmedLaunch"], NONCE)
+        self.assertFalse(any(c[:2] == ("workspace", "create") for c in self.calls))
+
+    def test_overlapping_launch_does_not_create_twice(self):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        entered, release = threading.Event(), threading.Event()
+        args = ("codex", "demo", NONCE)
+
+        def creating(*request, **kwargs):
+            if request[:2] == ("workspace", "create") and not entered.is_set():
+                entered.set()
+                self.assertTrue(release.wait(5))
+            return self.fake(*request, **kwargs)
+
+        with patch.object(probe, "herdr", side_effect=creating), ThreadPoolExecutor(1) as pool:
+            first = pool.submit(probe.start, *args)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertNotIn("confirmedLaunch", probe.start(*args))
+            finally:
+                release.set()
+            self.assertEqual(first.result()["confirmedLaunch"], NONCE)
         self.assertEqual(sum(c[:2] == ("workspace", "create") for c in self.calls), 1)
 
 
