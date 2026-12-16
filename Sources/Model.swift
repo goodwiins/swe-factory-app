@@ -55,9 +55,13 @@ struct Mac: Decodable, Identifiable {
     var probeVersion: Int? = nil
     var capabilities: Set<String>? = nil
     var checkouts: [String: String]? = nil
+    var accountID: String? = nil
+    // The configured primary stays the logical Mac ID across route switches.
+    var route: String? = nil
+    var destination: String { route ?? id }
     enum CodingKeys: String, CodingKey {
         case host, chip, link, ram, free, source, jobs, agents, projects, herdrError, recordError
-        case probeVersion, capabilities, checkouts
+        case probeVersion, capabilities, checkouts, accountID
     }
     func supports(_ capability: String) -> Bool {
         probeVersion == 1 && capabilities?.contains(capability) == true && herdrError == nil && !recordError
@@ -81,6 +85,7 @@ struct TerminalTarget: Identifiable {
 
     func isCurrent(on current: Mac?, offline: Bool, sameTurn: Bool) -> Bool {
         guard !offline, let current, current.id == mac.id, current.host == mac.host,
+              current.accountID == mac.accountID, current.destination == mac.destination,
               current.supports(sameTurn ? "agentControls" : "terminalV1") else { return false }
         return current.agents.contains { candidate in
             candidate.id == agent.id && candidate.proof == agent.proof && candidate.job == nil
@@ -327,12 +332,20 @@ struct Probe {
                 "'import base64; exec(compile(base64.b64decode(\"\(encoded)\"), \"probe.py\", \"exec\"))'"]
     }
 
-    static func attachment(on target: String, host: String, pane: String, proof: String, script: URL) throws
+    private static func binding(_ account: String?) throws -> [String] {
+        guard let account else { return [] }
+        guard account.wholeMatch(of: /[a-f0-9]{64}/) != nil else { throw Failure("Invalid Mac identity.") }
+        return ["bound", account]
+    }
+
+    static func attachment(on target: String, host: String, pane: String, proof: String, script: URL,
+                           account: String? = nil) throws
         -> (executable: String, args: [String]) {
         guard !host.isEmpty, !host.utf8.contains(0),
               pane.wholeMatch(of: /w[A-Za-z0-9]{1,20}:p[A-Za-z0-9]{1,20}/) != nil,
               proof.wholeMatch(of: /[a-f0-9]{64}/) != nil else { throw Failure("Invalid terminal target.") }
-        let args = ["attach", host, pane, proof]
+        let prefix = try binding(account)
+        let args = prefix + ["attach", host, pane, proof]
         if target.isEmpty {
             return ("/usr/bin/python3", ["-ISB", script.path] + args)
         }
@@ -340,12 +353,13 @@ struct Probe {
         let quotedHost = "'" + host.replacingOccurrences(of: "'", with: "'\\''") + "'"
         return ("/usr/bin/ssh", ["-tt", "-e", "none"]
                 + sshOptions + ["--", target]
-                + (try remoteReader(script)) + ["attach", quotedHost, pane, proof])
+                + (try remoteReader(script)) + prefix + ["attach", quotedHost, pane, proof])
     }
 
-    static func run(_ action: Action, on target: String, script: URL, timeout: TimeInterval? = nil) throws -> Data {
+    static func run(_ action: Action, on target: String, script: URL, timeout: TimeInterval? = nil,
+                    account: String? = nil) throws -> Data {
         let task = Process()
-        let args = action.arguments
+        var args = action.arguments
         let validArguments: Bool
         switch action {
         case .history(let id), .decision(let id, _):
@@ -357,6 +371,7 @@ struct Probe {
         guard validArguments else {
             throw Failure("Invalid action.")
         }
+        args = try binding(account) + args
         if target.isEmpty {
             task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             task.arguments = ["-ISB", script.path] + args

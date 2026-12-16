@@ -4,7 +4,9 @@ import Foundation
 struct MonitoringTests {
     static let now = Date(timeIntervalSince1970: 10_000)
 
-    static func main() {
+    @MainActor
+    static func main() async throws {
+        try await routes()
         retries()
         refreshAfterAction()
         controlTargets()
@@ -12,6 +14,36 @@ struct MonitoringTests {
         mirroredAlerts()
         triage()
         print("Per-Mac freshness, retries, activity, navigation, grouping and snoozes passed")
+    }
+
+    @MainActor
+    static func routes() async throws {
+        var cable = mac("cable")
+        cable.accountID = String(repeating: "a", count: 64)
+        var other = cable
+        other.accountID = String(repeating: "b", count: 64)
+        let backup = try AlternateRoute(primary: cable, address: "vpn", peer: cable.accountID)
+        precondition((try? AlternateRoute(primary: cable, address: "vpn", peer: other.accountID)) == nil)
+        precondition((try? AlternateRoute(primary: cable, address: "vpn", peer: nil)) == nil)
+        let persisted = try JSONDecoder().decode(AlternateRoute.self, from: JSONEncoder().encode(backup))
+        var tried = [String]()
+        let remote = try await AlternateRoute.poll("cable", alternate: persisted, expected: nil) { address in
+            tried.append(address)
+            if address == "cable" { throw Failure("Disconnected") }
+            return cable
+        }
+        precondition(remote.id == "cable" && remote.destination == "vpn" && tried == ["cable", "vpn"])
+        precondition(Item.combined([remote]).filter(\.isAgent).count == 1)
+        precondition(PendingLaunch(target: remote.id, runtime: "claude", project: "sample") ==
+                     PendingLaunch(target: cable.id, runtime: "claude", project: "sample"))
+        tried.removeAll()
+        let restored = try await AlternateRoute.poll("cable", alternate: backup, expected: cable.accountID) { address in
+            tried.append(address)
+            return cable
+        }
+        precondition(tried == ["cable"] && restored.destination == "cable")
+        let rejected = try? await AlternateRoute.poll("cable", alternate: backup, expected: nil) { _ in other }
+        precondition(rejected == nil)
     }
 
     static func controlTargets() {
@@ -31,6 +63,15 @@ struct MonitoringTests {
         precondition(current(true) && !current(false))
         mac.capabilities?.insert("terminalV1")
         precondition(current(true) && current(false))
+        mac.route = "vpn"
+        precondition(!current(true) && !current(false))
+        mac.route = nil
+        mac.accountID = "another-login"
+        precondition(!current(true) && !current(false))
+        mac.accountID = nil
+        mac.agents[0].interactiveReady = true
+        precondition(!current(true) && current(false))
+        mac.agents[0].interactiveReady = nil
         precondition(!target.isCurrent(on: mac, offline: true, sameTurn: false))
         mac.agents[0].changeSequence = 43
         precondition(!current(true) && current(false))

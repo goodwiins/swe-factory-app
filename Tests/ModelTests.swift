@@ -170,6 +170,11 @@ struct ModelTests {
         let remoteAttach = try Probe.attachment(on: "work-laptop", host: "Sample's Mac", pane: "wA:p1", proof: proof, script: probe)
         precondition(remoteAttach.executable == "/usr/bin/ssh" && remoteAttach.args.contains("-tt") && remoteAttach.args.contains("StrictHostKeyChecking=yes"))
         precondition(remoteAttach.args.suffix(4) == ["attach", "'Sample'\\''s Mac'", "wA:p1", proof])
+        let bound = try Probe.attachment(on: "vpn", host: "Sample", pane: "wA:p1", proof: proof,
+                                         script: probe, account: proof)
+        precondition(bound.args.suffix(6) == ["bound", proof, "attach", "'Sample'", "wA:p1", proof])
+        precondition((try? Probe.attachment(on: "vpn", host: "Sample", pane: "wA:p1", proof: proof,
+                                            script: probe, account: "bad")) == nil)
         precondition((try? Probe.attachment(on: "work-laptop", host: "Sample", pane: "wA:p1; exit", proof: proof, script: probe)) == nil)
         for job in ["A", "GOO-1234", "demo_1.2", String(repeating: "x", count: 121)] {
             _ = try Probe.run(.history(job), on: "", script: probe)

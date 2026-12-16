@@ -66,6 +66,45 @@ struct PollSchedule {
     }
 }
 
+struct RouteIdentity: Decodable { let accountID: String? }
+
+struct AlternateRoute: Codable, Equatable {
+    let address, account: String
+
+    init(primary: Mac, address: String, peer: String?) throws {
+        guard !primary.id.isEmpty, Probe.valid(address), address != primary.id,
+              let account = primary.accountID, account.wholeMatch(of: /[a-f0-9]{64}/) != nil,
+              peer == account else {
+            throw Failure("Both connections must reach the same Mac and login.")
+        }
+        self.address = address
+        self.account = account
+    }
+
+    // Only snapshots may use a fallback. The selected route is pinned for every action.
+    @MainActor
+    static func poll(_ id: String, alternate: Self?, expected: String?,
+                     read: (String) async throws -> Mac) async throws -> Mac {
+        let routes = [id] + (alternate.map { [$0.address] } ?? [])
+        let account = alternate?.account ?? expected
+        var failures = [String]()
+        for route in routes {
+            do {
+                var mac = try await read(route)
+                guard account == nil || account == mac.accountID else {
+                    throw Failure("The Mac or login changed on \(route).")
+                }
+                mac.id = id
+                mac.route = route
+                return mac
+            } catch {
+                failures.append(error.localizedDescription)
+            }
+        }
+        throw Failure(failures.joined(separator: " "))
+    }
+}
+
 struct Workload: Equatable {
     let working, blocked: Int
 

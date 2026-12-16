@@ -90,6 +90,15 @@ def hostname():
     return metric("/usr/sbin/scutil", "--get", "LocalHostName") or socket.gethostname().split(".")[0]
 
 
+def account_id():
+    # Both routes must reach the same Mac and login. Keep raw hardware IDs out of snapshots.
+    record = metric("/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice")
+    match = re.search(r'"IOPlatformUUID"\s*=\s*"([0-9a-fA-F-]{36})"', record)
+    if not match:
+        return None
+    return hashlib.sha256(("factory-mac-v1:" + match[1].lower() + ":" + str(os.getuid())).encode()).hexdigest()
+
+
 def hardware():
     memory = metric("/usr/sbin/sysctl", "-n", "hw.memsize")
     free = re.search(r"percentage:\s*(\d+)%", metric("/usr/bin/memory_pressure", "-Q"))
@@ -109,7 +118,7 @@ def hardware():
         link = label
     host = hostname()
     chip = metric("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")
-    return dict(host=host, chip=chip, ram=int(memory) if memory.isdigit() else 0,
+    return dict(host=host, accountID=account_id(), chip=chip, ram=int(memory) if memory.isdigit() else 0,
                 free=int(free[1]) if free else None, link=link)
 
 
@@ -629,6 +638,14 @@ def input_action():
     raise RuntimeError("Unknown action.")
 
 
+def verified_args(args):
+    if args[:1] == ["bound"]:
+        if len(args) < 3 or not args[1] or args[1] != account_id():
+            raise RuntimeError("This connection now reaches a different Mac or login. Refresh before continuing.")
+        return args[2:]
+    return args
+
+
 def main(args):
     if args == ["input"]:
         return input_action()
@@ -647,12 +664,13 @@ def main(args):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) == 5 and sys.argv[1] == "attach":
-            attach(*sys.argv[2:])
+        args = verified_args(sys.argv[1:])
+        if len(args) == 4 and args[0] == "attach":
+            attach(*args[1:])
         else:
-            print(json.dumps(main(sys.argv[1:])))
+            print(json.dumps(main(args)))
     except RuntimeError as error:
-        if sys.argv[1:2] == ["attach"]:
+        if sys.argv[1:2] == ["attach"] or (sys.argv[1:2] == ["bound"] and sys.argv[3:4] == ["attach"]):
             print(str(error), file=sys.stderr)
             sys.exit(1)
         print(json.dumps({"error": str(error)}))

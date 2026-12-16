@@ -692,6 +692,22 @@ class HardwareTest(unittest.TestCase):
                 patch.dict(os.environ, {"SSH_CONNECTION": peer + " 50000 192.0.2.2 22"}):
             return read_hardware()["link"], [c for c in calls if c[0] == "/sbin/route"]
 
+    def test_account_binding_rejects_changes_before_action_or_attachment(self):
+        sample = "11223344-1234-5678-90ab-000000001234"
+        def metric(*args):
+            return '"IOPlatformUUID" = "' + sample + '"' if args[0] == "/usr/sbin/ioreg" else ""
+        with patch.object(probe, "metric", side_effect=metric):
+            account = probe.account_id()
+            self.assertEqual(len(account), 64)
+            self.assertNotIn(sample, json.dumps(read_hardware()))
+            for action in (["input"], ["attach", "Sample", "w1:p2", "proof"]):
+                args = ["bound", account] + action
+                self.assertEqual(probe.verified_args(args), action)
+                with patch.object(os, "getuid", return_value=os.getuid() + 1), self.assertRaises(RuntimeError):
+                    probe.verified_args(args)
+                with patch.object(probe, "metric", return_value=""), self.assertRaises(RuntimeError):
+                    probe.verified_args(args)
+
     def test_return_route_for_ipv4_and_ipv6_peers(self):
         link, routes = self.link("192.0.2.1")
         self.assertEqual(link, "Thunderbolt · bridge0")

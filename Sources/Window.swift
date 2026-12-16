@@ -235,7 +235,8 @@ struct FactoryWindow: View {
                     Image(systemName: id.isEmpty ? "macmini" : "laptopcomputer").font(.largeTitle).foregroundStyle(.tint)
                     VStack(alignment: .leading) {
                         Text(fleet.label(id)).font(.title.bold())
-                        Text(id.isEmpty ? "This Mac" : "SSH · \(id)").foregroundStyle(.secondary)
+                        Text(id.isEmpty ? "This Mac" : "SSH · \(fleet.machines[id]?.destination ?? id)")
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("Refresh") { fleet.refresh(only: id) }
@@ -272,6 +273,9 @@ struct FactoryWindow: View {
                         Button("New Agent") { begin(id) }
                             .buttonStyle(.borderedProminent).disabled(!fleet.available.contains(id))
                     }
+                }
+                if !id.isEmpty {
+                    AlternateConnection(id: id).id(id)
                 }
                 if let mac = fleet.machines[id], !mac.agents.isEmpty {
                     Divider()
@@ -321,9 +325,50 @@ struct FactoryWindow: View {
                     address = ""
                     add = false
                 }.keyboardShortcut(.defaultAction)
-                    .disabled(!Probe.valid(address) || fleet.targets.contains(address))
+                    .disabled(!fleet.canAdd(address))
             }
         }.padding(26).frame(width: 420)
+    }
+}
+
+struct AlternateConnection: View {
+    @EnvironmentObject var fleet: Fleet
+    @WindowState private var address = ""
+    @WindowState private var error: String?
+    let id: String
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("SSH connections", systemImage: "network").font(.headline)
+                LabeledContent("Preferred", value: id)
+                if let alternate = fleet.alternates[id] {
+                    LabeledContent("Alternate", value: alternate.address)
+                    if let mac = fleet.machines[id] {
+                        LabeledContent(fleet.offline.contains(id) ? "Last used" : "In use", value: mac.destination)
+                    }
+                    Button("Remove Alternate") { fleet.forgetAlternate(for: id) }
+                        .disabled(fleet.acting.contains(id))
+                } else {
+                    Text("Add a trusted SSH destination for the same Mac and login. Only monitoring switches automatically. Reopen terminals after a switch.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        TextField("Alternate SSH destination", text: $address).textFieldStyle(.roundedBorder)
+                        Button("Verify & Add") {
+                            let candidate = address
+                            error = nil
+                            Task {
+                                do {
+                                    try await fleet.verifyAlternate(candidate, for: id)
+                                    address = ""
+                                } catch { self.error = error.localizedDescription }
+                            }
+                        }.disabled(!fleet.canAdd(address) || fleet.machines[id]?.accountID == nil)
+                    }.disabled(fleet.acting.contains(id))
+                    if let error { Text(error).foregroundStyle(.orange) }
+                }
+            }.padding(10)
+        }.labeledContentStyle(FactStyle())
     }
 }
 

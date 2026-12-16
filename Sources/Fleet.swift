@@ -7,6 +7,13 @@ import Network
 final class Fleet: NSObject, ObservableObject {
     @Published var targets = [""] + (UserDefaults.standard.stringArray(forKey: "Macs") ?? []).filter(Probe.valid)
     @Published var machines: [String: Mac] = [:]
+    @Published private(set) var alternates: [String: AlternateRoute] = {
+        guard let data = UserDefaults.standard.data(forKey: "AlternateRoutes"),
+              let routes = try? JSONDecoder().decode([String: AlternateRoute].self, from: data) else { return [:] }
+        let primary = UserDefaults.standard.stringArray(forKey: "Macs") ?? []
+        return routes.filter { primary.contains($0.key) && Probe.valid($0.value.address)
+            && !primary.contains($0.value.address) }
+    }()
     @Published var errors: [String: String] = [:]
     @Published var updated: [String: Date] = [:]
     @Published private var schedule = PollSchedule()
@@ -133,23 +140,28 @@ final class Fleet: NSObject, ObservableObject {
     }
 
     func evidence<T: Decodable>(_ action: Action, on target: String) async throws -> T {
-        guard targets.contains(target), !offline.contains(target) else { throw Failure("Mac offline.") }
-        let data = try await request(action, target)
+        guard targets.contains(target), !offline.contains(target), let mac = machines[target] else { throw Failure("Mac offline.") }
+        let data = try await request(action, mac.destination, account: mac.accountID)
         if let reply = try? JSONDecoder().decode([String: String].self, from: data), let error = reply["error"] {
             throw Failure(error)
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    func canAdd(_ address: String) -> Bool {
+        Probe.valid(address) && !targets.contains(address) && !alternates.values.contains { $0.address == address }
+    }
+
     func add(_ target: String) {
-        guard Probe.valid(target), !targets.contains(target) else { return }
+        guard canAdd(target) else { return }
         targets.append(target)
         save()
         refresh(only: target)
     }
 
     func remove(_ target: String) {
-        guard !target.isEmpty else { return }
+        guard !target.isEmpty, !acting.contains(target) else { return }
+        alternates[target] = nil
         targets.removeAll { $0 == target }
         schedule.remove(target)
         recent.remove(target)
@@ -163,9 +175,40 @@ final class Fleet: NSObject, ObservableObject {
         save()
     }
 
-    private func save() { UserDefaults.standard.set(Array(targets.dropFirst()), forKey: "Macs") }
+    private func save() {
+        UserDefaults.standard.set(Array(targets.dropFirst()), forKey: "Macs")
+        UserDefaults.standard.set(try? JSONEncoder().encode(alternates), forKey: "AlternateRoutes")
+    }
 
-    private func request(_ action: Action, _ target: String) async throws -> Data {
+    func verifyAlternate(_ address: String, for id: String) async throws {
+        guard canAdd(address), !id.isEmpty, !acting.contains(id), let primary = machines[id],
+              primary.accountID != nil else { throw Failure("Refresh the primary connection first.") }
+        acting.insert(id)
+        defer { acting.remove(id) }
+        let data = try await request(.hardware, address)
+        let peer = try JSONDecoder().decode(RouteIdentity.self, from: data)
+        guard canAdd(address), machines[id]?.accountID == primary.accountID else {
+            throw Failure("Connections changed during verification. Try again.")
+        }
+        alternates[id] = try AlternateRoute(primary: primary, address: address, peer: peer.accountID)
+        save()
+        schedule.invalidate(id)
+        refresh(only: id)
+    }
+
+    func forgetAlternate(for id: String) {
+        guard !acting.contains(id), let old = alternates.removeValue(forKey: id) else { return }
+        if machines[id]?.destination == old.address {
+            errors[id] = "Alternate removed. Checking the primary connection."
+            rebuild()
+        }
+        save()
+        schedule.invalidate(id)
+        refresh(only: id)
+    }
+
+    private func request(_ action: Action, _ target: String, account: String? = nil,
+                         timeout: TimeInterval? = nil) async throws -> Data {
         #if FACTORY_GALLERY
         throw Failure("The gallery uses only synthetic data.")
         #else
@@ -173,7 +216,7 @@ final class Fleet: NSObject, ObservableObject {
             throw Failure("Missing Mac reader. Rebuild the app.")
         }
         return try await Task.detached {
-            try Probe.run(action, on: target, script: script)
+            try Probe.run(action, on: target, script: script, timeout: timeout, account: account)
         }.value
         #endif
     }
@@ -187,11 +230,18 @@ final class Fleet: NSObject, ObservableObject {
             guard let read = schedule.begin(target, now: now, force: force) else { continue }
             Task {
                 do {
-                    let data = try await request(.snapshot, target)
-                    var mac = try JSONDecoder().decode(Mac.self, from: data)
+                    let alternate = alternates[target]
+                    var mac = try await AlternateRoute.poll(target, alternate: alternate,
+                                                           expected: machines[target]?.accountID) { address in
+                        let data = try await self.request(.snapshot, address, timeout: alternate == nil ? nil : 20)
+                        return try JSONDecoder().decode(Mac.self, from: data)
+                    }
+                    if let account = mac.accountID,
+                       let duplicate = targets.first(where: { $0 != target && machines[$0]?.accountID == account }) {
+                        throw Failure("This Mac is already listed as \(label(duplicate)). Use its alternate connection instead.")
+                    }
                     let received = Date()
                     guard schedule.finish(target, ticket: read, success: true, now: received) else { return }
-                    mac.id = target
                     let previous = offline.contains(target) ? nil : machines[target]
                     mac.trackActivity(since: previous, now: received)
                     if previous == nil {
@@ -265,7 +315,7 @@ final class Fleet: NSObject, ObservableObject {
     }
 
     func perform(_ action: Action, on target: String) {
-        guard available.contains(target) else { return }
+        guard available.contains(target), let mac = machines[target] else { return }
         acting.insert(target)
         notice = nil
         Task {
@@ -275,7 +325,7 @@ final class Fleet: NSObject, ObservableObject {
                 refresh(only: target)
             }
             do {
-                let result = try await request(action, target)
+                let result = try await request(action, mac.destination, account: mac.accountID)
                 let reply = try JSONDecoder().decode([String: String].self, from: result)
                 switch action {
                 case .start(let kind, let repo, let nonce, _, _, _):
