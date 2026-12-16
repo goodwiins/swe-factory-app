@@ -134,13 +134,25 @@ If the Mac has no available projects, launch stays disabled. Register a project 
 
 [![Empty Factory project list with Refresh and a disabled Start Agent button](empty-projects.png)](empty-projects.png)
 
+### Recover a launch
+
+After a lost reply, check the same Mac, project and runtime. The app looks for a matching workspace before offering **Open Existing Agent**. Starting another agent requires confirmation.
+
+[![Previous launch with a check action and a separate start option](recovery.png)](recovery.png)
+
+### Independent agent alerts
+
+Use the bell in **All agents** to turn on notifications for blocked or finished independent agents. Selecting a notification rechecks the original Mac and agent.
+
+[![Independent agent inspector with notifications enabled](agent-alerts.png)](agent-alerts.png)
+
 ## Embedded terminal
 
 **Open Terminal** is an explicit attachment to an independent agent on the selected Mac. The header names the SSH destination and pane; **Detach and Close** leaves the agent running.
 
 [![Embedded terminal showing a synthetic Codex review on a sample Mac](terminal.png)](terminal.png)
 
-Regenerate the New Agent, shared repository and terminal captures locally with `bash Tools/capture-gallery.sh` (requires screen recording permission). The gallery build has no live probe, Herdr target, notifications or updater.
+Run `bash Tools/capture-gallery.sh` to regenerate the launch, recovery, agent alerts, connection and terminal images. The gallery uses sample data and captures only its own windows. The terminal and agent toolbar need macOS screen recording permission. It has no live probe, Herdr target, notifications or updater.
 
 ### Shared repository warning
 
@@ -155,6 +167,12 @@ When a recorded workspace no longer matches the current agent, the app shows the
 [![A review job with an unmatched recorded agent and no focus button](session-mismatch.png)](session-mismatch.png)
 
 ## Macs
+
+### Two routes to one Mac
+
+Add an alternate SSH destination on the existing Mac. The app shows which route is in use. A terminal needs a new attachment after switching.
+
+[![Verified primary and alternate SSH connections for one Mac](routes.png)](routes.png)
 
 ### This Mac
 

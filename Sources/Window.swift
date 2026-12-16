@@ -1,16 +1,12 @@
 import SwiftUI
 
 // The standalone Command Line Tools include the property wrapper without the SwiftUI macro plugin.
-private typealias WindowState<Value> = SwiftUI.State<Value>
+typealias WindowState<Value> = SwiftUI.State<Value>
 
 struct FactoryWindow: View {
     @EnvironmentObject var fleet: Fleet
     @WindowState private var add = false
-    #if FACTORY_GALLERY
-    @WindowState private var launch: LaunchTarget? = LaunchTarget(id: "")
-    #else
     @WindowState private var launch: LaunchTarget?
-    #endif
     @WindowState private var address = ""
 
     var body: some View {
@@ -385,7 +381,7 @@ private struct LaunchTarget: Identifiable {
     let id: String
 }
 
-private struct NewAgentSheet: View {
+struct NewAgentSheet: View {
     @EnvironmentObject var fleet: Fleet
     @Environment(\.dismiss) private var dismiss
     @WindowState var destination: String

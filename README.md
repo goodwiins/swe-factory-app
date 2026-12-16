@@ -43,7 +43,7 @@ Factory installation adds jobs and job-to-agent matching.
 ### Manage independent agents
 
 - **[New Agent](docs/screenshots/README.md#new-agent)** opens a separate Herdr workspace in a Factory project on the selected Mac. An optional initial task is sent only after Herdr confirms the new agent and the reader verifies its identity and state.
-- Select an independent agent in **All agents** or its Mac's agent list. **Send Task** is available when idle or done; **Interrupt…** asks before sending Escape to a running turn, without killing it. **Rename…** changes only the Herdr name.
+- Select an independent agent in **All agents** or its Mac's agent list. **Send Task** requires an idle or done agent with confirmed input readiness. **Interrupt…** asks before sending Escape to a running turn. **Rename…** changes only the Herdr name.
 - **Open Terminal** explicitly attaches to the selected Herdr terminal over a live PTY, locally or through a saved SSH connection. **Detach and Close** leaves the agent running. A disconnected terminal never reconnects automatically. The app doesn't record the stream or send it to notifications; the agent and Herdr retain their own normal history.
 - Factory-managed, blocked, offline, and unverified agents cannot use these controls. If a turn changes or the Mac disconnects while a task or confirmation sheet is open, close the sheet and select the agent again. Sleep detaches the terminal. After an unconfirmed action, check Herdr before trying again. The app does not resend actions or approve jobs.
 
@@ -75,6 +75,14 @@ The first build downloads [Sparkle](https://sparkle-project.org/) and checks its
    system-wide free percentage from `memory_pressure -Q`. The percentage is
    the system's estimate, not a guarantee of available capacity. The
    interface name alone does not indicate the negotiated cable speed.
+4. For a second route, open that Mac’s **SSH connections**, enter the
+   alternate destination and choose **Verify & Add**. Use the cable as the
+   preferred connection and a private network alias as the alternate. Both
+   must reach the same Mac and login. The app checks a digest of the platform
+   UUID and user ID. It keeps one row, one set of agents and one launch
+   history for the pair. A failed primary poll tries the alternate. The next
+   poll starts with the preferred connection again. A route change detaches
+   an open terminal. Reopen it yourself after checking the destination.
 
 The app sends its reader over SSH stdin on each poll. It installs no service
 on the other Mac. Each destination needs `/usr/bin/python3` and the tools
@@ -140,6 +148,10 @@ activity. Select a card to return to its inspector.
   does not replay old alerts. When two Macs report the same decision for a
   verified shared job within 45 seconds, the app alerts once. Selecting an alert
   checks the job and any linked session against the reporting Mac's latest reading.
+- The **bell** in **All agents** independently enables alerts when an
+  independent agent needs input or finishes. Alerts start off. Opening an
+  alert refreshes the Mac and checks the original agent before showing its
+  inspector. The notification never focuses Herdr or attaches a terminal.
 
 ## Jobs and agents
 
@@ -153,6 +165,9 @@ activity. Select a card to return to its inspector.
   data, the app uses the newest known update. Conflicting live states,
   missing identity fields and ambiguous matches stay separate. **Other copies**
   lists Macs with another copy. Select a Mac to inspect its original reading.
+  A free lease at home and a remote reading elsewhere can describe the
+  same job. The inspector shows both readings. **Owner differs between Macs**
+  means the reported owner names disagree. Check Factory before acting.
 - **Needs you** highlights holds, escalations, blocked jobs and agents,
   failing checks, stale leases and unmatched session records. A blocked
   agent stays visible even when its job has finished on another Mac. An offline
@@ -178,19 +193,21 @@ activity. Select a card to return to its inspector.
 - Launch requires a signed-in runtime and a project that still exists on
   the destination Mac. The agent shares the checkout with other work there.
   It gets a separate, unfocused workspace without claiming a Factory lease or
-  creating a worktree. If the response is lost, retrying the same Mac, runtime
-  and project checks the previous workspace name first. If the workspace
-  exists without a confirmed agent, the app keeps the launch ID across
-  retries. Check that workspace in Herdr. Wait for a pending agent to finish
-  starting, or close the workspace only if you have verified it is empty and
-  no longer needed. A retry that finds the existing agent sends no task.
+  creating a worktree. A changed checkout requires a fresh selection.
+- If a reply is lost, reopen **New Agent** with the same Mac, runtime
+  and project. **Check Previous Launch** searches without creating a
+  workspace or sending a task. **Open Existing Agent** reveals the matching
+  independent agent. Check Herdr before sending anything again. A draft of
+  an uncertain first task stays in memory until you discard it or quit the
+  app. The pending launch ID survives upgrades and restarts. **Start Another
+  Agent…** requires confirmation and starts a separate agent without a task.
   The destination Mac serializes attempts with the same launch ID using an
   empty lock file in `~/Library/Caches/SWE Factory/launches`. A retry can
   confirm one matching agent that is working or ready for input. If the
   session, terminal or turn changes before the first task, check Herdr
   before sending anything manually.
 
-The app stores SSH destinations, alert preferences and identifiers for unconfirmed
+The app stores SSH destinations, paired account digests, alert preferences and identifiers for unconfirmed
 launches in its preferences. If enabled, macOS notifications can show Mac names
 and issue IDs. The app does not save job snapshots or terminal contents to disk.
 Its use of SSH honors the local user's SSH configuration and disables agent
