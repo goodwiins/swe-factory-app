@@ -12,6 +12,7 @@ struct MonitoringTests {
         controlTargets()
         activity()
         mirroredAlerts()
+        independentAlerts()
         triage()
         print("Per-Mac freshness, retries, activity, navigation, grouping and snoozes passed")
     }
@@ -196,6 +197,40 @@ struct MonitoringTests {
         precondition(log.events.count == RecentActivity.limit)
         log.remove("mini")
         precondition(log.events.isEmpty)
+    }
+
+    static func independentAlerts() {
+        func reading(_ status: String, proof: String = "abc") -> Mac {
+            var snapshot = mac("cable")
+            snapshot.capabilities = ["agentControls"]
+            snapshot.probeVersion = 1
+            snapshot.agents = [Agent(id: "w2:p1", name: "private name", kind: "codex", status: status,
+                                     workspace: "private project", proof: proof, job: nil, focused: false,
+                                     controlReady: true, activityLabel: "private label")]
+            return snapshot
+        }
+        let running = reading("working")
+        for state in ["done", "blocked"] {
+            var result = reading(state)
+            result.route = "vpn"
+            let events = AgentAlert.changes(from: running, to: result)
+            precondition(events.count == 1 && events[0].blocked == (state == "blocked"))
+            let encoded = try! JSONEncoder().encode(events[0])
+            precondition(!String(decoding: encoded, as: UTF8.self).contains("private"))
+            precondition(events[0].resolve(in: result)?.agent?.id == "w2:p1")
+            precondition(events[0].resolve(in: reading(state, proof: "replaced")) == nil)
+            precondition(AgentAlert.changes(from: nil, to: result).isEmpty)
+            precondition(AgentAlert.changes(from: result, to: reading(state)).isEmpty)
+            precondition(AgentAlert.changes(from: reading("working", proof: "other"), to: result).isEmpty)
+            precondition(AgentAlert.changes(from: running, to: mac("cable", state)).isEmpty)
+            result.agents[0].controlReady = false
+            precondition(AgentAlert.changes(from: running, to: result).isEmpty)
+            precondition(events[0].resolve(in: result) == nil)
+            result = reading(state)
+            result.accountID = "different"
+            precondition(AgentAlert.changes(from: running, to: result).isEmpty)
+            precondition(events[0].resolve(in: result) == nil)
+        }
     }
 
     static func mirroredAlerts() {

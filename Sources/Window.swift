@@ -49,6 +49,15 @@ struct FactoryWindow: View {
                 .disabled(fleet.requestingAlerts)
                 .help(fleet.alertsEnabled ? "Turn off job alerts" : "Notify when an agent finishes or needs input, or a job needs a decision")
             }
+            if fleet.page.showsAgents {
+                Button(fleet.agentAlertsEnabled ? "Disable independent agent alerts" : "Enable independent agent alerts",
+                       systemImage: fleet.agentAlertsEnabled ? "bell.fill" : "bell") {
+                    fleet.setAlerts(!fleet.agentAlertsEnabled, independent: true)
+                }
+                .disabled(fleet.requestingAlerts)
+                .help(fleet.agentAlertsEnabled ? "Turn off independent agent alerts" :
+                        "Notify when an independent agent finishes or needs input")
+            }
             Button("New Agent", systemImage: "plus") { begin(fleet.scope ?? fleet.available.first ?? "") }
                 .keyboardShortcut("n")
                 .disabled(fleet.available.isEmpty || (fleet.scope.map { !fleet.available.contains($0) } ?? false))

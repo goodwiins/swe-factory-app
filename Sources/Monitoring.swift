@@ -161,6 +161,34 @@ struct RecentChange: Identifiable {
     }
 }
 
+// Notification payloads carry no agent names, tasks, activity labels or terminal text.
+struct AgentAlert: Codable {
+    let target: AgentReference
+    let account: String?
+    let host: String
+    let blocked: Bool
+
+    func resolve(in mac: Mac) -> Item? {
+        guard mac.accountID == account, mac.host == host else { return nil }
+        return target.resolve(in: mac)
+    }
+
+    static func changes(from previous: Mac?, to current: Mac) -> [Self] {
+        guard let previous, previous.id == current.id, previous.host == current.host,
+              previous.accountID == current.accountID, previous.supports("agentControls"),
+              current.supports("agentControls") else { return [] }
+        return current.agents.compactMap { agent in
+            guard ["blocked", "done"].contains(agent.status), agent.controlReady == true,
+                  agent.launchPending != true, agent.job == nil,
+                  let old = previous.agents.first(where: { $0.id == agent.id && $0.proof == agent.proof }),
+                  old.job == nil, old.controlReady == true, old.launchPending != true,
+                  old.status != "unknown", old.status != agent.status else { return nil }
+            return Self(target: AgentReference(pane: agent.id, proof: agent.proof), account: current.accountID,
+                        host: current.host, blocked: agent.status == "blocked")
+        }
+    }
+}
+
 struct RecentActivity {
     private(set) var events: [RecentChange] = []
     static let limit = 48

@@ -32,6 +32,8 @@ final class Fleet: NSObject, ObservableObject {
     @Published var filters = QueueFilter()
     @Published var board = false
     @Published var alertsEnabled = UserDefaults.standard.bool(forKey: "JobAlerts")
+    @Published var agentAlertsEnabled = UserDefaults.standard.bool(forKey: "AgentAlerts")
+    private var pendingInspection: (id: String, alert: AgentAlert)?
     @Published var requestingAlerts = false
     @Published var grouping = QueueGrouping.none
     @Published var agentOrder = AgentOrder.priority
@@ -119,6 +121,16 @@ final class Fleet: NSObject, ObservableObject {
         selection = item.id
     }
 
+    func inspectAgent(_ alert: AgentAlert, on id: String) {
+        guard targets.contains(id) else {
+            notice = "This Mac is no longer connected."
+            return
+        }
+        pendingInspection = (id, alert)
+        schedule.invalidate(id)
+        refresh(only: id)
+    }
+
     func select(_ section: SectionID) {
         page = section
         board = false
@@ -167,6 +179,7 @@ final class Fleet: NSObject, ObservableObject {
         recent.remove(target)
         marks.forget(target)
         recoveredDrafts[target] = nil
+        if pendingInspection?.id == target { pendingInspection = nil }
         if scope == target { scope = nil }
         machines[target] = nil
         errors[target] = nil
@@ -257,6 +270,11 @@ final class Fleet: NSObject, ObservableObject {
                             notify(event, on: mac)
                         }
                     }
+                    if agentAlertsEnabled {
+                        for event in AgentAlert.changes(from: previous, to: mac) {
+                            notify(event, on: mac)
+                        }
+                    }
                     machines[target] = mac
                     updated[target] = received
                     errors[target] = nil
@@ -268,6 +286,17 @@ final class Fleet: NSObject, ObservableObject {
                     errors[target] = error.localizedDescription
                 }
                 rebuild()
+                if let pending = pendingInspection, pending.id == target {
+                    pendingInspection = nil
+                    guard !offline.contains(target), let mac = machines[target],
+                          let item = pending.alert.resolve(in: mac) else {
+                        notice = "The original agent is unavailable on \(label(target))."
+                        return
+                    }
+                    scope = target
+                    select(.agents)
+                    selection = item.id
+                }
             }
         }
     }
