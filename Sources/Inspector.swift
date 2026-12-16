@@ -270,6 +270,13 @@ struct Inspector: View {
             LabeledContent("Job") { Text(job.id).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
             if !job.home.isEmpty { LabeledContent("Home Mac", value: job.home) }
             if !job.lease.isEmpty { LabeledContent("Lease", value: job.lease.capitalized) }
+            if item.ownerConflict {
+                Label("Owner differs between Macs", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            ForEach(item.leaseReadings, id: \.mac) { reading in
+                LabeledContent("Reported by " + reading.mac,
+                               value: [reading.state.capitalized, reading.owner].filter { !$0.isEmpty }.joined(separator: " · "))
+            }
             if !job.ci.isEmpty { LabeledContent("PR checks") { Status(value: job.ci) } }
             if let record = job.record, item.agent == nil { LabeledContent("Recorded agent", value: record) }
             LabeledContent("Job source", value: item.offline ? "Last reading" : jobSource(job))

@@ -19,8 +19,10 @@ struct Job: Decodable, Identifiable {
     var phaseName: String { phase == "pr-open" ? "PR open" : phase.capitalized }
 
     func agrees(with other: Job) -> Bool {
-        phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
-        ci == other.ci && pr == other.pr && lease == other.lease && drift == other.drift &&
+        // A free job is reported as remote from outside its home Mac.
+        let sameLease = lease == other.lease || (!home.isEmpty && Set([lease, other.lease]) == ["free", "remote"])
+        return phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
+        ci == other.ci && pr == other.pr && sameLease && drift == other.drift &&
         reasons == other.reasons
     }
 }
@@ -114,6 +116,10 @@ enum SectionID: String, CaseIterable, Identifiable {
     var showsAgents: Bool { self == .agents || self == .blocked }
 }
 
+struct LeaseReading {
+    let mac, state, owner: String
+}
+
 struct Item: Identifiable {
     let mac: Mac
     let job: Job?
@@ -123,10 +129,14 @@ struct Item: Identifiable {
     let otherCopies: [String]
     var offline = false
     var otherWorkers: [String] = []
+    var leaseReadings: [LeaseReading] = []
+    var ownerConflict: Bool {
+        Set(leaseReadings.map(\.owner).filter { !$0.isEmpty }).count > 1
+    }
     var pinned = false
     var snoozedUntil: Date?
     var id: String { mac.id + (isAgent ? "/agent/" + (agent?.id ?? "") : "/job/" + (job?.id ?? "")) }
-    var attention: Bool { job?.needsHelp == true || agent?.status == "blocked" }
+    var attention: Bool { ownerConflict || job?.needsHelp == true || agent?.status == "blocked" }
     var heading: String { isAgent ? agent?.heading ?? "" : job?.heading ?? "" }
     var search: String {
         [mac.name, job?.title, job?.id, job?.repo, job?.issue, job?.phase,
@@ -181,6 +191,7 @@ struct Item: Identifiable {
         }
         var hidden: [String: Set<String>] = [:]
         var others: [String: [String]] = [:]
+        var readings: [String: [LeaseReading]] = [:]
         for (key, copies) in groups where copies.count > 1 {
             let repos = Set(copies.map { $0.job.repo }.filter { !$0.isEmpty })
             guard repos.count <= 1 else { continue }
@@ -194,26 +205,36 @@ struct Item: Identifiable {
                     best = copies
                 }
             }
-            guard let first = best.min(by: { $0.host < $1.host }) else { continue }
-            let agree = best.allSatisfy { $0.job.agrees(with: first.job) }
+            if best.count > 1 && best.allSatisfy({ $0.job.live && !disconnected.contains($0.host) }) {
+                readings[key] = best.sorted { $0.host < $1.host }.map {
+                    LeaseReading(mac: $0.name, state: $0.job.lease, owner: $0.job.leaseHost ?? "")
+                }
+            }
+            guard let first = best.min(by: {
+                ($0.job.lease == "free" ? 0 : 1, $0.host) < ($1.job.lease == "free" ? 0 : 1, $1.host)
+            }) else { continue }
+            let owners = Set(best.compactMap { $0.job.leaseHost }.filter { !$0.isEmpty })
+            let agree = owners.count <= 1 && best.allSatisfy { $0.job.agrees(with: first.job) }
             let keep = agree ? [first.host] : best.map(\.host)
             for copy in copies where !keep.contains(copy.host) {
                 hidden[copy.host, default: []].insert(copy.job.id)
                 others[key, default: []].append(copy.name)
             }
         }
-        return macs.flatMap { rows(for: $0, excluding: hidden[$0.id] ?? [], others: others) }
+        return macs.flatMap { rows(for: $0, excluding: hidden[$0.id] ?? [], others: others, readings: readings) }
     }
 
     static func all(_ mac: Mac) -> [Item] {
         rows(for: mac, excluding: [], others: [:])
     }
 
-    private static func rows(for mac: Mac, excluding hidden: Set<String>, others: [String: [String]]) -> [Item] {
+    private static func rows(for mac: Mac, excluding hidden: Set<String>, others: [String: [String]],
+                             readings: [String: [LeaseReading]] = [:]) -> [Item] {
         let jobs = mac.jobs.compactMap { job -> Item? in
             guard !hidden.contains(job.id) else { return nil }
             return Item(mac: mac, job: job, agent: mac.agents.first { $0.job == job.id }, isAgent: false,
-                        separateAlert: false, otherCopies: others[job.identity ?? ""]?.sorted() ?? [])
+                        separateAlert: false, otherCopies: others[job.identity ?? ""]?.sorted() ?? [],
+                        leaseReadings: readings[job.identity ?? ""] ?? [])
         }
         let agents = mac.agents.map { a in
             // Keep focus proofs and blocked alerts on the Mac that owns the pane.

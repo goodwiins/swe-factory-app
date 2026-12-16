@@ -32,9 +32,9 @@ struct ModelTests {
 
     static func reconciliation() {
         func job(_ n: Int, _ phase: String, live: Bool = false, repo: String = "",
-                 key: String? = "copy", time: Int? = 10) -> Job {
+                 key: String? = "copy", time: Int? = 10, home: String = "", lease: String = "") -> Job {
             Job(id: "job-\(n)", title: "Same title", issue: "DEV-1", repo: repo, phase: phase,
-                hold: "", home: "", lease: "", ci: "", pr: nil, round: nil, prURL: nil,
+                hold: "", home: home, lease: lease, ci: "", pr: nil, round: nil, prURL: nil,
                 issueURL: nil, record: nil, live: live, drift: nil,
                 identity: key.map { "\($0)-\(n)" }, updatedAt: time)
         }
@@ -64,6 +64,24 @@ struct ModelTests {
         }
         let current = host("main", [job(1, "merged", live: true, repo: "demo")])
         let same = host("second", current.jobs)
+        let home = host("studio", [job(1, "review", live: true, home: "studio", lease: "free")])
+        let away = host("laptop", [job(1, "review", live: true, home: "studio", lease: "remote")])
+        for order in [[home, away], [away, home]] {
+            let grouped = Item.combined(order)
+            precondition(grouped.count == 1 && grouped[0].mac.id == "studio")
+            precondition(grouped[0].leaseReadings.map(\.state) == ["remote", "free"])
+            precondition(Item.combined(order, disconnected: ["studio"]).first?.mac.id == "laptop")
+        }
+        var owned = job(1, "review", live: true, home: "studio", lease: "other")
+        owned.leaseHost = "studio"
+        let firstOwner = host("studio", [owned])
+        owned.leaseHost = "laptop"
+        let secondOwner = host("laptop", [owned])
+        for order in [[firstOwner, secondOwner], [secondOwner, firstOwner]] {
+            let conflict = Item.combined(order)
+            precondition(conflict.count == 2 && conflict.allSatisfy { $0.ownerConflict && $0.belongs(to: .needs) })
+            precondition(Item.combined(order, disconnected: ["studio"]).allSatisfy { !$0.ownerConflict })
+        }
         for order in [[current, same], [same, current]] {
             precondition(Item.combined(order).map(\.mac.id) == ["main"])
         }
