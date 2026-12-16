@@ -14,6 +14,7 @@ import probe
 
 
 read_api = probe.dashboard
+read_hardware = probe.hardware
 JOB = "2026-12-14-fix-search"
 NAME = "fjob-fix-search-abcd"
 NONCE = "0123456789ab"
@@ -533,6 +534,32 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(reply["confirmedLaunch"], NONCE)
         self.assertFalse(any(call[:2] == ("agent", "prompt") for call in self.calls))
         self.assertEqual(sum(c[:2] == ("workspace", "create") for c in self.calls), 1)
+
+
+class HardwareTest(unittest.TestCase):
+    def link(self, peer):
+        calls = []
+
+        def metric(*args):
+            calls.append(args)
+            if args[0] == "/sbin/route":
+                # route(8) rejects an IPv6 destination unless the family is given.
+                return "" if ":" in args[-1] and "-inet6" not in args else "  interface: bridge0"
+            if args[0] == "/usr/sbin/networksetup":
+                return "Hardware Port: Thunderbolt Bridge\nDevice: bridge0\nEthernet Address: 00:00:00:00:00:00\n"
+            return ""
+
+        with patch.object(probe, "metric", metric), \
+                patch.dict(os.environ, {"SSH_CONNECTION": peer + " 50000 192.0.2.2 22"}):
+            return read_hardware()["link"], [c for c in calls if c[0] == "/sbin/route"]
+
+    def test_return_route_for_ipv4_and_ipv6_peers(self):
+        link, routes = self.link("192.0.2.1")
+        self.assertEqual(link, "Thunderbolt · bridge0")
+        self.assertEqual(routes, [("/sbin/route", "-n", "get", "192.0.2.1")])
+        link, routes = self.link("fe80::1%bridge0")
+        self.assertEqual(link, "Thunderbolt · bridge0")
+        self.assertEqual(routes, [("/sbin/route", "-n", "get", "-inet6", "fe80::1%bridge0")])
 
 
 if __name__ == "__main__":
