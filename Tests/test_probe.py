@@ -1,4 +1,5 @@
 """Synthetic Factory trees and Herdr. Never run a live agent or installed helper."""
+import io
 import json
 import os
 from pathlib import Path
@@ -533,6 +534,24 @@ class ProbeTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "checkout changed"):
             probe.start("claude", "demo", NONCE, checkout=key)
         self.assertFalse(any(c[:2] == ("workspace", "create") for c in self.calls))
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_start_and_recovery_wire_format(self, hostname):
+        def send(args):
+            with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(args).encode()))):
+                return probe.main(["input"])
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        checkout = probe.snapshot()["checkouts"]["demo"]
+        selection = ["codex", "demo", NONCE, "Sample"]
+        self.assertIn("error", send(["recover"] + selection))
+        self.assertFalse(any(c[:2] == ("workspace", "create") for c in self.calls))
+        with self.assertRaises(RuntimeError):
+            send(["recover"] + selection + ["do not send"])
+        self.assertEqual(send(["start"] + selection + [checkout, ""])["confirmedLaunch"], NONCE)
+        self.agents.append(self.launched("desk-codex-" + NONCE))
+        self.assertEqual(send(["recover"] + selection)["pane"], "w2:p1")
+        self.assertEqual(sum(c[:2] == ("workspace", "create") for c in self.calls), 1)
+        self.assertFalse(any(c[:2] == ("agent", "prompt") for c in self.calls))
 
     def test_snapshot_only_lists_available_projects_on_this_mac(self):
         (self.root / "project").mkdir()

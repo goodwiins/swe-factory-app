@@ -287,12 +287,15 @@ struct PendingLaunch: Hashable {
     // A stale confirmation dialog must never replace a newer pending launch.
     func replace(_ expected: String, in defaults: UserDefaults = .standard) -> String? {
         guard pendingID(in: defaults) == expected else { return nil }
-        defaults.removeObject(forKey: key)
-        return begin(in: defaults)
+        return create(in: defaults)
     }
 
     func begin(in defaults: UserDefaults = .standard) -> String {
         if let pending = defaults.string(forKey: key) { return pending }
+        return create(in: defaults)
+    }
+
+    private func create(in defaults: UserDefaults) -> String {
         let nonce = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
         defaults.set(nonce, forKey: key)
         return nonce

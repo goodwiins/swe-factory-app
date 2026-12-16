@@ -374,7 +374,7 @@ def agent_identity(agent):
 
 def agent_turn(agent):
     return (agent.get("agent_status"), agent.get("state_change_seq"),
-            agent.get("launch_pending", False), agent.get("interactive_ready", False))
+            agent.get("launch_pending", False), agent.get("interactive_ready") is True)
 
 
 def projects():

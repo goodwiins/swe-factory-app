@@ -7,8 +7,13 @@ struct ModelTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let launch = PendingLaunch(target: "sample", runtime: "codex", project: "demo")
-        let first = launch.begin(in: defaults)
-        precondition(first.count == 12)
+        let first = "123456abcdef"
+        defaults.set(first, forKey: "pending.sample.codex.demo")
+        for _ in 0..<20 {
+            let reopened = UserDefaults(suiteName: suite)!
+            precondition(launch.begin(in: reopened) == first)
+        }
+        precondition(PendingLaunch(target: "other", runtime: "codex", project: "demo").pendingID(in: defaults) == nil)
         for reply in [["error": "Unconfirmed"], ["message": "Workspace exists"],
                       ["confirmedLaunch": "different"], ["confirmedLaunch": first, "error": "Conflict"]] {
             launch.finish(first, reply: reply, in: defaults)
