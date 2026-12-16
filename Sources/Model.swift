@@ -227,23 +227,16 @@ struct PendingLaunch {
 
     private var key: String { "pending.\(target).\(runtime).\(project)" }
 
-    // Reuse an unconfirmed nonce only for a prompt retry. A later launch gets a
-    // new one, so an old unconfirmed start cannot swallow its initial task.
-    // Values stored as a bare string by earlier versions carry no time and expire.
-    static let lifetime: TimeInterval = 600
-
-    func begin(in defaults: UserDefaults = .standard, now: Date = Date()) -> String {
-        if let pending = defaults.dictionary(forKey: key), let nonce = pending["nonce"] as? String,
-           let at = pending["at"] as? Double,
-           (0..<Self.lifetime).contains(now.timeIntervalSince1970 - at) { return nonce }
+    func begin(in defaults: UserDefaults = .standard) -> String {
+        if let pending = defaults.string(forKey: key) { return pending }
         let nonce = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
-        defaults.set(["nonce": nonce, "at": now.timeIntervalSince1970], forKey: key)
+        defaults.set(nonce, forKey: key)
         return nonce
     }
 
     func finish(_ nonce: String, reply: [String: String], in defaults: UserDefaults = .standard) {
         guard reply["error"] == nil, reply["confirmedLaunch"] == nonce,
-              defaults.dictionary(forKey: key)?["nonce"] as? String == nonce else { return }
+              defaults.string(forKey: key) == nonce else { return }
         defaults.removeObject(forKey: key)
     }
 }

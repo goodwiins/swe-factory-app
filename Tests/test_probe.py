@@ -373,13 +373,16 @@ class ProbeTest(unittest.TestCase):
         self.assertTrue(job["live"])
         self.assertEqual(job["issueURL"], "https://linear.app/example/issue/DEV-42")
 
-    def test_dashboard_port_must_belong_to_this_user(self):
-        uid, mine = str(os.getuid()), "p7\nu{}\nf3\nn127.0.0.1:9417\n"
+    def test_dashboard_connection_must_belong_to_this_user(self):
+        uid = str(os.getuid())
+        client = "p8\nu{}\nf3\nn127.0.0.1:50000->127.0.0.1:9417\n".format(uid)
+        server = "p7\nu{}\nf5\nn127.0.0.1:9417->127.0.0.1:{}\n"
         for name, lsof, trusted in (
-                ("same user", mine.format(uid), True),
-                ("other user visible", mine.format(int(uid) + 1), False),
-                ("other user listens first", "p7\nu{}\nf3\nn*:9417\n".format(uid), False),
-                ("invisible listener", probe.subprocess.CalledProcessError(1, "lsof"), False),
+                ("same user", client + server.format(uid, 50000), True),
+                ("other user visible", client + server.format(int(uid) + 1, 50000), False),
+                ("server end invisible", client, False),
+                ("another connection", server.format(uid, 50001), False),
+                ("lsof finds nothing", probe.subprocess.CalledProcessError(1, "lsof"), False),
                 ("lsof slow", probe.subprocess.TimeoutExpired("lsof", 2), False),
                 ("lsof missing", FileNotFoundError(), False)):
             effect = lsof if isinstance(lsof, Exception) else None
@@ -387,12 +390,21 @@ class ProbeTest(unittest.TestCase):
                     patch.object(probe.subprocess, "check_output", side_effect=effect,
                                  return_value=lsof) as run, \
                     patch.object(probe.http.client, "HTTPConnection") as conn:
+                conn.return_value.sock.getsockname.return_value = ("127.0.0.1", 50000)
                 conn.return_value.getresponse.side_effect = OSError
                 self.assertIsNone(probe.dashboard_json("/api/jobs", 9417))
-                self.assertEqual(conn.called, trusted)
+                conn.return_value.connect.assert_called_once_with()
+                self.assertEqual(conn.return_value.request.called, trusted)
+                conn.return_value.close.assert_called_once_with()
                 args = run.call_args[0][0]
                 self.assertEqual(args[:2], ("/usr/sbin/lsof", "-nP"))
-                self.assertIn("-iTCP@127.0.0.1:9417", args)
+                self.assertIn("-iTCP@127.0.0.1:50000", args)
+        with patch.object(probe.subprocess, "check_output") as run, \
+                patch.object(probe.http.client, "HTTPConnection") as conn:
+            conn.return_value.connect.side_effect = ConnectionRefusedError
+            self.assertIsNone(probe.dashboard_json("/api/jobs", 9417))
+            run.assert_not_called()
+            conn.return_value.request.assert_not_called()
 
     def test_untrusted_issue_links_stay_plain_text(self):
         for url in ("https://example.com/issue/DEV-1", "https://linear.app/demo/issue/DEV-99", "file:///tmp"):
