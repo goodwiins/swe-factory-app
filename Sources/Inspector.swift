@@ -190,6 +190,7 @@ struct Inspector: View {
                         .disabled(!item.mac.supports("terminalV1"))
                         if ["idle", "done"].contains(agent.status) {
                             controlButton("Send Task", "paperplane", .prompt, agent)
+                                .disabled(!agent.canPrompt)
                         }
                         if agent.status == "working" {
                             controlButton("Interrupt…", "pause.circle", .interrupt, agent)
@@ -197,6 +198,18 @@ struct Inspector: View {
                         controlButton("Rename…", "pencil", .rename, agent)
                     }
                     .disabled(!canControl(agent))
+                    if ["idle", "done"].contains(agent.status) && !agent.canPrompt {
+                        Text("Waiting for Herdr to confirm this agent is ready for a task.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    let ref = AgentReference(pane: agent.id, proof: agent.proof)
+                    if let draft = fleet.recoveredDrafts[item.mac.id]?[ref] {
+                        DisclosureGroup("Unconfirmed first task") {
+                            Text("Check Herdr before sending this task again.").foregroundStyle(.orange)
+                            Text(verbatim: draft).textSelection(.enabled)
+                            Button("Discard Draft") { fleet.recoveredDrafts[item.mac.id]?[ref] = nil }
+                        }
+                    }
                 }
             }.padding(10)
         }

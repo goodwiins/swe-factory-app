@@ -19,6 +19,15 @@ struct ModelTests {
         precondition(second != first)
         launch.finish(first, reply: ["confirmedLaunch": first], in: defaults)
         precondition(launch.begin(in: defaults) == second)
+        launch.finish(second, reply: ["confirmedLaunch": second, "taskUnconfirmed": "true"], in: defaults)
+        precondition(launch.pendingID(in: defaults) == second)
+        precondition(launch.replace(first, in: defaults) == nil)
+        precondition(PendingLaunch.projects(on: "sample", runtime: "codex", in: defaults) == ["demo"])
+        precondition(PendingLaunch.projects(on: "sample", runtime: "claude", in: defaults).isEmpty)
+        let third = launch.replace(second, in: defaults)!
+        precondition(third != second && launch.pendingID(in: defaults) == third)
+        let recovery = Action.recover("codex", "demo", third, host: "Sample")
+        precondition(recovery.arguments == ["input"] && recovery.input == ["recover", "codex", "demo", third, "Sample"])
     }
 
     static func reconciliation() {
@@ -141,7 +150,7 @@ struct ModelTests {
         for id in ["work-laptop", "dev@192.0.2.23", "mac.local"] { precondition(Probe.valid(id)) }
         for id in ["", "-t", "a b", "user@-host", "host;cmd", "a\nb"] { precondition(!Probe.valid(id)) }
         let task = "Don't expand $(uname);\nuse this literally."
-        let launch = Action.start("claude", "demo", "0123456789ab", host: "Sample", initial: task)
+        let launch = Action.start("claude", "demo", "0123456789ab", host: "Sample", checkout: "fixture", initial: task)
         precondition(launch.arguments == ["input"] && launch.input?.last == task)
         let inputReply = try Probe.run(launch, on: "", script: probe)
         let received = try JSONDecoder().decode([String].self, from: inputReply)

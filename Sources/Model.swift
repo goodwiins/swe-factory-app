@@ -34,6 +34,11 @@ struct Agent: Decodable, Identifiable {
     var activityLabel: String?
     var changeSequence: UInt64?
     var launchPending: Bool?
+    var interactiveReady: Bool?
+    var canPrompt: Bool {
+        job == nil && controlReady == true && launchPending != true && interactiveReady == true
+            && ["idle", "done"].contains(status)
+    }
     var heading: String { name.isEmpty ? "\(kind) · \(id)" : name }
 }
 
@@ -49,9 +54,10 @@ struct Mac: Decodable, Identifiable {
     let recordError: Bool
     var probeVersion: Int? = nil
     var capabilities: Set<String>? = nil
+    var checkouts: [String: String]? = nil
     enum CodingKeys: String, CodingKey {
         case host, chip, link, ram, free, source, jobs, agents, projects, herdrError, recordError
-        case probeVersion, capabilities
+        case probeVersion, capabilities, checkouts
     }
     func supports(_ capability: String) -> Bool {
         probeVersion == 1 && capabilities?.contains(capability) == true && herdrError == nil && !recordError
@@ -220,12 +226,44 @@ struct Failure: LocalizedError {
     init(_ text: String) { errorDescription = text }
 }
 
-struct PendingLaunch {
+struct AgentReference: Codable, Hashable {
+    let pane, proof: String
+
+    func resolve(in mac: Mac) -> Item? {
+        guard mac.supports("agentControls") else { return nil }
+        return Item.all(mac).first { item in
+            item.isAgent && item.agent?.id == pane && item.agent?.proof == proof
+                && item.agent?.controlReady == true && item.agent?.job == nil
+        }
+    }
+}
+
+struct PendingLaunch: Hashable {
     let target: String
     let runtime: String
     let project: String
 
     private var key: String { "pending.\(target).\(runtime).\(project)" }
+
+    func pendingID(in defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: key)
+    }
+
+    static func projects(on target: String, runtime: String, in defaults: UserDefaults = .standard) -> [String] {
+        let prefix = "pending.\(target).\(runtime)."
+        return defaults.dictionaryRepresentation().keys.compactMap { key in
+            guard key.hasPrefix(prefix), defaults.string(forKey: key) != nil else { return nil }
+            let project = String(key.dropFirst(prefix.count))
+            return project.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,39}/) == nil ? nil : project
+        }
+    }
+
+    // A stale confirmation dialog must never replace a newer pending launch.
+    func replace(_ expected: String, in defaults: UserDefaults = .standard) -> String? {
+        guard pendingID(in: defaults) == expected else { return nil }
+        defaults.removeObject(forKey: key)
+        return begin(in: defaults)
+    }
 
     func begin(in defaults: UserDefaults = .standard) -> String {
         if let pending = defaults.string(forKey: key) { return pending }
@@ -235,7 +273,7 @@ struct PendingLaunch {
     }
 
     func finish(_ nonce: String, reply: [String: String], in defaults: UserDefaults = .standard) {
-        guard reply["error"] == nil, reply["confirmedLaunch"] == nonce,
+        guard reply["error"] == nil, reply["taskUnconfirmed"] == nil, reply["confirmedLaunch"] == nonce,
               defaults.string(forKey: key) == nonce else { return }
         defaults.removeObject(forKey: key)
     }
@@ -244,13 +282,16 @@ struct PendingLaunch {
 enum Action: Sendable {
     case snapshot, hardware, history(String), decision(String, String)
     case focus(host: String, pane: String, proof: String)
-    case start(String, String, String, host: String, initial: String)
+    case start(String, String, String, host: String, checkout: String, initial: String)
+    case recover(String, String, String, host: String)
     case control(String, host: String, pane: String, proof: String, state: String, sequence: UInt64?, value: String)
 
     var input: [String]? {
         switch self {
         case .focus(let host, let pane, let proof): ["focus", host, pane, proof]
-        case .start(let kind, let repo, let nonce, let host, let initial): ["start", kind, repo, nonce, host, initial]
+        case .start(let kind, let repo, let nonce, let host, let checkout, let initial):
+            ["start", kind, repo, nonce, host, checkout, initial]
+        case .recover(let kind, let repo, let nonce, let host): ["recover", kind, repo, nonce, host]
         case .control(let action, let host, let pane, let proof, let state, let sequence, let value):
             [action, host, pane, proof, state, sequence.map(String.init) ?? "", value]
         default: nil
@@ -263,7 +304,7 @@ enum Action: Sendable {
         case .hardware: ["hardware"]
         case .history(let job): ["history", job]
         case .decision(let job, let kind): ["decision", job, kind]
-        case .focus, .start, .control: ["input"]
+        case .focus, .start, .recover, .control: ["input"]
         }
     }
 }
