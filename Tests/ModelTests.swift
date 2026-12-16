@@ -19,6 +19,22 @@ struct ModelTests {
         precondition(second != first)
         launch.finish(first, reply: ["confirmedLaunch": first], in: defaults)
         precondition(launch.begin(in: defaults) == second)
+
+        // An unconfirmed nonce is reused for a prompt retry, never for a later launch.
+        let start = Date()
+        let fresh = PendingLaunch(target: "sample", runtime: "claude", project: "demo")
+        let nonce = fresh.begin(in: defaults, now: start)
+        precondition(fresh.begin(in: defaults, now: start + 540) == nonce)
+        let later = fresh.begin(in: defaults, now: start + 660)
+        precondition(later != nonce && later.count == 12)
+        precondition(fresh.begin(in: defaults, now: start + 700) == later)
+        precondition(fresh.begin(in: defaults, now: start - 3600) != later)
+        let legacy = PendingLaunch(target: "sample", runtime: "codex", project: "legacy")
+        defaults.set("0123456789ab", forKey: "pending.sample.codex.legacy")
+        let replaced = legacy.begin(in: defaults)
+        precondition(replaced != "0123456789ab" && legacy.begin(in: defaults) == replaced)
+        legacy.finish(replaced, reply: ["confirmedLaunch": replaced], in: defaults)
+        precondition(defaults.object(forKey: "pending.sample.codex.legacy") == nil)
     }
 
     static func reconciliation() {

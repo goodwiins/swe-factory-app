@@ -373,6 +373,27 @@ class ProbeTest(unittest.TestCase):
         self.assertTrue(job["live"])
         self.assertEqual(job["issueURL"], "https://linear.app/example/issue/DEV-42")
 
+    def test_dashboard_port_must_belong_to_this_user(self):
+        uid, mine = str(os.getuid()), "p7\nu{}\nf3\nn127.0.0.1:9417\n"
+        for name, lsof, trusted in (
+                ("same user", mine.format(uid), True),
+                ("other user visible", mine.format(int(uid) + 1), False),
+                ("other user listens first", "p7\nu{}\nf3\nn*:9417\n".format(uid), False),
+                ("invisible listener", probe.subprocess.CalledProcessError(1, "lsof"), False),
+                ("lsof slow", probe.subprocess.TimeoutExpired("lsof", 2), False),
+                ("lsof missing", FileNotFoundError(), False)):
+            effect = lsof if isinstance(lsof, Exception) else None
+            with self.subTest(name), \
+                    patch.object(probe.subprocess, "check_output", side_effect=effect,
+                                 return_value=lsof) as run, \
+                    patch.object(probe.http.client, "HTTPConnection") as conn:
+                conn.return_value.getresponse.side_effect = OSError
+                self.assertIsNone(probe.dashboard_json("/api/jobs", 9417))
+                self.assertEqual(conn.called, trusted)
+                args = run.call_args[0][0]
+                self.assertEqual(args[:2], ("/usr/sbin/lsof", "-nP"))
+                self.assertIn("-iTCP@127.0.0.1:9417", args)
+
     def test_untrusted_issue_links_stay_plain_text(self):
         for url in ("https://example.com/issue/DEV-1", "https://linear.app/demo/issue/DEV-99", "file:///tmp"):
             row = probe.job_row(dict(id=JOB, linear="DEV-1", linear_url=url), "live")
