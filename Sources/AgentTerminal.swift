@@ -17,7 +17,7 @@ struct AgentTerminal: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(target.agent.heading) on \(target.mac.name)").font(.headline)
-                    Text("\(target.mac.id.isEmpty ? "Local Mac" : target.mac.id) · \(target.agent.id)")
+                    Text("\(target.mac.id.isEmpty ? "Local Mac" : target.mac.destination) · \(target.agent.id)")
                         .font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -71,8 +71,8 @@ private struct TerminalSurface: NSViewRepresentable {
                 guard let script = Bundle.main.url(forResource: "probe", withExtension: "py") else {
                     throw Failure("Missing Mac reader. Rebuild the app.")
                 }
-                let command = try Probe.attachment(on: target.mac.id, host: target.mac.host, pane: target.agent.id,
-                                                   proof: target.agent.proof, script: script)
+                let command = try Probe.attachment(on: target.mac.destination, host: target.mac.host, pane: target.agent.id,
+                                                   proof: target.agent.proof, script: script, account: target.mac.accountID)
                 session.open(view, proof: target.agent.proof, executable: command.executable, args: command.args)
             } catch {
                 session.close("Detached: " + error.localizedDescription)

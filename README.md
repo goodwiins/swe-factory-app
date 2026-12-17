@@ -45,7 +45,7 @@ Factory installation adds jobs and job-to-agent matching.
 ### Manage independent agents
 
 - **[New Agent](docs/screenshots/README.md#new-agent)** opens a separate Herdr workspace in a Factory project on the selected Mac. An optional initial task is sent only after Herdr confirms the new agent and the reader verifies its identity and state.
-- Select an independent agent in **All agents** or its Mac's agent list. **Send Task** is available when idle or done; **Interrupt…** asks before sending Escape to a running turn, without killing it. **Rename…** changes only the Herdr name.
+- Select an independent agent in **All agents** or its Mac's agent list. **Send Task** requires an idle or finished agent ready for input. **Interrupt…** asks before sending Escape to a running turn. **Rename…** changes only the Herdr name.
 - **Open Terminal** explicitly attaches to the selected Herdr terminal over a live PTY, locally or through a saved SSH connection. **Detach and Close** leaves the agent running. A disconnected terminal never reconnects automatically. The app doesn't record the stream or send it to notifications; the agent and Herdr retain their own normal history.
 - Factory-managed, blocked, offline, and unverified agents cannot use these controls. If a turn changes or the Mac disconnects while a task or confirmation sheet is open, close the sheet and select the agent again. Sleep detaches the terminal. After an unconfirmed action, check Herdr before trying again. The app does not resend actions or approve jobs.
 
@@ -173,27 +173,37 @@ activity. Select a card to return to its inspector.
 - After an agent action, the app requests a fresh reading from that Mac and
   discards any earlier poll still in flight.
 - **New Agent** (⌘N) lists Factory projects that have a folder on the selected
-  Mac. Switching Macs resets the choice. A single project is preselected.
+  Mac. When browsing all Macs, the selected agent supplies the destination.
+  If the Mac is offline, choose a destination explicitly.
+  Switching Macs clears the project choice. Drafts stay with the original
+  Mac, login, project, checkout and runtime until you quit. To transfer one,
+  choose a project with an empty task field and use **Saved drafts → Move Draft Here**.
+  Review both destinations before confirming.
   If the list is empty, check the project's registration and folder on that
   Mac, then click **Refresh**. Older installations without a profiles directory
   can use their built-in project when its checkout is present.
 - Launch requires a signed-in runtime and a project that still exists on
   the destination Mac. The agent shares the checkout with other work there.
   It gets a separate, unfocused workspace without claiming a Factory lease or
-  creating a worktree. If the response is lost, retrying the same Mac, runtime
-  and project checks the previous workspace name first. If the workspace
-  exists without a confirmed agent, the app keeps the launch ID across
-  retries. Check that workspace in Herdr. Wait for a pending agent to finish
-  starting, or close the workspace only if you have verified it is empty and
-  no longer needed. A retry that finds the existing agent sends no task.
+  creating a worktree. A verified refusal before creation leaves the draft
+  editable. If a reply is lost, reopen **New Agent** on the same Mac and use
+  **Check Previous Launch**. It looks for the original agent without creating
+  a workspace or resending text. Both runtimes remain visible, even if the
+  project is removed. **Open Existing Agent** rechecks the agent. Finding an
+  agent cannot establish whether it received the first task. Check Herdr.
+  **Set Aside** lets you start separately while retaining the unresolved ID.
+  The old workspace may still be running. Only the ID and destination metadata
+  survive quitting the app.
   The destination Mac serializes attempts with the same launch ID using an
   empty lock file in `~/Library/Caches/SWE Factory/launches`. A retry can
   confirm one matching agent that is working or ready for input. If the
   session, terminal or turn changes before the first task, check Herdr
   before sending anything manually.
 
-The app stores SSH destinations, alert preferences and identifiers for unconfirmed
-launches in its preferences. If enabled, macOS notifications can show Mac names
+Task text reaches the reader on standard input. Prompts and renames use the
+[Herdr socket API](https://herdr.dev/tui/docs/socket-api/) on the selected Mac.
+The app stores SSH destinations, account fingerprints, alert preferences and
+identifiers for unconfirmed launches in its preferences. If enabled, macOS notifications can show Mac names
 and issue IDs. The app does not save job snapshots or terminal contents to disk.
 Its use of SSH honors the local user's SSH configuration and disables agent
 forwarding. Only add Macs you trust.

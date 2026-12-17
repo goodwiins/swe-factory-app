@@ -6,11 +6,7 @@ private typealias WindowState<Value> = SwiftUI.State<Value>
 struct FactoryWindow: View {
     @EnvironmentObject var fleet: Fleet
     @WindowState private var add = false
-    #if FACTORY_GALLERY
-    @WindowState private var launch: LaunchTarget? = LaunchTarget(id: "")
-    #else
     @WindowState private var launch: LaunchTarget?
-    #endif
     @WindowState private var address = ""
 
     var body: some View {
@@ -49,15 +45,14 @@ struct FactoryWindow: View {
                 .disabled(fleet.requestingAlerts)
                 .help(fleet.alertsEnabled ? "Turn off job alerts" : "Notify when an agent finishes or needs input, or a job needs a decision")
             }
-            Button("New Agent", systemImage: "plus") { begin(fleet.scope ?? fleet.available.first ?? "") }
+            Button("New Agent", systemImage: "plus") { begin(fleet.preferredLaunchTarget()) }
                 .keyboardShortcut("n")
-                .disabled(fleet.available.isEmpty || (fleet.scope.map { !fleet.available.contains($0) } ?? false))
                 .help("New Herdr agent (⌘N)")
         }
         .labeledContentStyle(FactStyle())
         .sheet(isPresented: $add) { connectionSheet }
         .sheet(item: $launch) { target in
-            NewAgentSheet(destination: target.id).environmentObject(fleet)
+            NewAgentSheet(destination: target.target).environmentObject(fleet)
         }
     }
 
@@ -219,13 +214,12 @@ struct FactoryWindow: View {
         .task(id: items.map(\.id)) {
             let ids = items.map(\.id)
             guard !Task.isCancelled else { return }
-            if !ids.contains(fleet.selection ?? "") { fleet.selection = ids.first }
+            fleet.selectFirstIfNeeded(ids)
         }
     }
 
-    private func begin(_ target: String) {
-        guard fleet.available.contains(target) else { return }
-        launch = LaunchTarget(id: target)
+    private func begin(_ target: String?) {
+        launch = LaunchTarget(target: target)
     }
 
     private func machine(_ id: String) -> some View {
@@ -328,77 +322,8 @@ struct FactoryWindow: View {
 }
 
 private struct LaunchTarget: Identifiable {
-    let id: String
-}
-
-private struct NewAgentSheet: View {
-    @EnvironmentObject var fleet: Fleet
-    @Environment(\.dismiss) private var dismiss
-    @WindowState var destination: String
-    @WindowState private var runtime = "codex"
-    @WindowState private var project: String?
-    @WindowState private var initialTask = ""
-
-    private var task: String { initialTask.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : initialTask }
-    private var controlsAvailable: Bool { fleet.machines[destination]?.supports("agentControls") == true }
-    private var projects: [String] { fleet.machines[destination]?.projects ?? [] }
-    private var selectedProject: String? { project.flatMap { projects.contains($0) ? $0 : nil } }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label("New Herdr agent", systemImage: "terminal").font(.title2.bold())
-            Picker("Mac", selection: $destination) {
-                ForEach(fleet.available, id: \.self) { id in Text(fleet.label(id)).tag(id) }
-            }.onChange(of: destination, initial: true) {
-                project = projects.count == 1 ? projects.first : nil
-            }
-            if projects.isEmpty {
-                HStack {
-                    Label("No Factory projects available on \(fleet.label(destination)).", systemImage: "folder.badge.questionmark")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Refresh") { fleet.refresh(only: destination) }
-                        .disabled(fleet.loading.contains(destination))
-                }
-            } else {
-                Picker("Factory project", selection: $project) {
-                    Text("Choose a project").tag(nil as String?)
-                    ForEach(projects, id: \.self) { Text($0).tag(Optional($0)) }
-                }
-            }
-            Picker("Agent", selection: $runtime) {
-                Text("Codex").tag("codex")
-                Text("Claude Code").tag("claude")
-            }.pickerStyle(.segmented)
-            TextField("Initial task (optional)", text: $initialTask, axis: .vertical)
-                .lineLimit(2...5).textFieldStyle(.roundedBorder)
-            if !controlsAvailable {
-                Text("Agent controls are unavailable. Refresh and check the Mac’s connection and Factory records.")
-                    .font(.callout).foregroundStyle(.orange)
-            }
-            Text("Opens a new Herdr workspace in the selected project on \(fleet.label(destination)). Factory leases stay unchanged.")
-                .foregroundStyle(.secondary)
-            if let selectedProject, fleet.machines.values.contains(where: { $0.jobs.contains { !$0.finished && $0.repo == selectedProject } }) {
-                Label("Active jobs use this repository. Check the job’s lease and worktree before editing.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(task.isEmpty ? "Start Agent" : "Start & Send Task") {
-                    guard let selectedProject else { return }
-                    fleet.start(runtime, project: selectedProject, initial: task, on: destination)
-                    initialTask = ""
-                    fleet.scope = destination
-                    fleet.select(.agents)
-                    dismiss()
-                }.keyboardShortcut(.defaultAction)
-                    .disabled(selectedProject == nil || !fleet.available.contains(destination)
-                              || !controlsAvailable || initialTask.utf8.count > 8192)
-            }
-        }.padding(26).frame(width: 480)
-            .onChange(of: projects) { if selectedProject == nil { project = nil } }
-    }
+    let id = UUID()
+    let target: String?
 }
 
 extension Fleet {

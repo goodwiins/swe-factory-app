@@ -134,6 +134,12 @@ If the Mac has no available projects, launch stays disabled. Register a project 
 
 [![Empty Factory project list with Refresh and a disabled Start Agent button](empty-projects.png)](empty-projects.png)
 
+### Recover a launch
+
+Open **New Agent** on the original Mac. **Check Previous Launch** looks up the saved ID even if you changed runtimes. **Open Existing Agent** checks the current session again. Check Herdr before sending any unconfirmed task. **Set Aside** keeps the ID available while you start separate work.
+
+[![New Agent showing a previous Claude launch while Codex is selected](recovery.png)](recovery.png)
+
 ## Embedded terminal
 
 **Open Terminal** is an explicit attachment to an independent agent on the selected Mac. The header names the SSH destination and pane; **Detach and Close** leaves the agent running.

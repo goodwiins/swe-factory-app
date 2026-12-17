@@ -7,18 +7,62 @@ struct ModelTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let launch = PendingLaunch(target: "sample", runtime: "codex", project: "demo")
-        let first = launch.begin(in: defaults)
-        precondition(first.count == 12)
-        for reply in [["error": "Unconfirmed"], ["message": "Workspace exists"],
-                      ["confirmedLaunch": "different"], ["confirmedLaunch": first, "error": "Conflict"]] {
-            launch.finish(first, reply: reply, in: defaults)
-            precondition(launch.begin(in: defaults) == first)
+        let legacy = "123456abcdef"
+        defaults.set(legacy, forKey: launch.legacyKey)
+        var store = LaunchStore(defaults: defaults)
+        let old = store.active(launch)!
+        precondition(old.id == legacy && old.account == nil)
+        let account = String(repeating: "a", count: 64)
+        var mac = Mac(id: "sample", host: "Test", chip: "", link: "", source: "offline", ram: 0, free: nil,
+                      jobs: [], agents: [], projects: ["demo"], herdrError: nil, recordError: false,
+                      checkouts: ["demo": "one"], accountID: account)
+        let target = LaunchDestination(mac, project: "demo", runtime: "codex")!
+        precondition(store.begin(target) == nil)
+        store.setAside(old)
+        store.edit("first task", at: target)
+        let record = store.begin(target)!
+        precondition(store.submitted[record.id] == "first task" && store.drafts.isEmpty)
+        precondition(!String(describing: defaults.dictionaryRepresentation()).contains("first task"))
+        for _ in 0..<20 {
+            let restored = LaunchStore(defaults: UserDefaults(suiteName: suite)!)
+            precondition(restored.active(launch) == record && restored.submitted.isEmpty)
+            precondition(restored.records.count == 2)
         }
-        launch.finish(first, reply: ["confirmedLaunch": first], in: defaults)
-        let second = launch.begin(in: defaults)
-        precondition(second != first)
-        launch.finish(first, reply: ["confirmedLaunch": first], in: defaults)
-        precondition(launch.begin(in: defaults) == second)
+        store.edit("new draft", at: target)
+        store.finish(old)
+        precondition(store.active(launch) == record)
+        store.finish(record)
+        precondition(store.drafts[target] == "new draft" && store.active(launch) == nil)
+        let second = store.begin(target)!
+        store.finish(record)
+        precondition(store.active(launch) == second)
+        store.finish(second, restore: target)
+        precondition(store.drafts[target] == "new draft")
+        mac.checkouts = ["demo": "different"]
+        precondition(!target.matches(mac))
+        let changed = LaunchDestination(mac, project: "demo", runtime: "codex")!
+        store.edit("other", at: changed)
+        precondition(!store.move(from: target, to: changed))
+        store.edit("", at: changed)
+        precondition(store.move(from: target, to: changed))
+        mac.accountID = "different"
+        precondition(!record.belongs(to: mac) && !changed.matches(mac))
+        store.forget("sample")
+        precondition(store.drafts.isEmpty && store.submitted.isEmpty)
+        let reply = ["confirmedLaunch": legacy]
+        precondition(LaunchOutcome(reply, expectedID: legacy, creating: true, hasTask: true) == .uncertain)
+        precondition(LaunchOutcome(reply, expectedID: legacy, creating: true, hasTask: false) == .created)
+        for invalid in [["launchID": legacy, "outcome": "rejected"],
+                        ["launchID": "different", "outcome": "created", "confirmedLaunch": legacy],
+                        ["launchID": legacy, "outcome": "created", "confirmedLaunch": legacy, "error": "failed"],
+                        ["launchID": legacy, "outcome": "created", "confirmedLaunch": legacy, "taskUnconfirmed": "true"]] {
+            precondition(LaunchOutcome(invalid, expectedID: legacy, creating: true, hasTask: true) == .uncertain)
+        }
+        let recovery = Action.recover("codex", "demo", legacy, host: "Sample")
+        precondition(recovery.arguments == ["input"] && recovery.input == ["recover", "codex", "demo", legacy, "Sample"])
+        precondition(TaskText.problem(String(repeating: "é", count: 4096)) == nil)
+        precondition(TaskText.problem(String(repeating: "é", count: 4096) + "a") != nil)
+        precondition(TaskText.problem("\u{1b}") != nil)
     }
 
     static func reconciliation() {
@@ -170,7 +214,7 @@ struct ModelTests {
         for id in ["work-laptop", "dev@192.0.2.23", "mac.local"] { precondition(Probe.valid(id)) }
         for id in ["", "-t", "a b", "user@-host", "host;cmd", "a\nb"] { precondition(!Probe.valid(id)) }
         let task = "Don't expand $(uname);\nuse this literally."
-        let launch = Action.start("claude", "demo", "0123456789ab", host: "Sample", initial: task)
+        let launch = Action.start("claude", "demo", "0123456789ab", host: "Sample", checkout: "fixture", initial: task)
         precondition(launch.arguments == ["input"] && launch.input?.last == task)
         let inputReply = try Probe.run(launch, on: "", script: probe)
         let received = try JSONDecoder().decode([String].self, from: inputReply)

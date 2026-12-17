@@ -13,6 +13,14 @@ final class Fleet: NSObject, ObservableObject {
     var loading: Set<String> { schedule.loading }
     @Published var acting: Set<String> = []
     @Published var notice: String?
+    @Published var launches = LaunchStore()
+    @Published var openedLaunch: String?
+    var pendingReveal: LaunchRecord?
+    private var accounts = UserDefaults.standard.dictionary(forKey: "VerifiedAccounts") as? [String: String] ?? [:]
+    #if WORKFLOW_TESTS
+    var transport: ((Action, String, String?) async throws -> Data)?
+    #endif
+    @Published var recoveredDrafts: [String: [AgentReference: String]] = [:]
     @Published var scope: String? = nil {
         didSet { if oldValue != scope { rebuild() } }
     }
@@ -131,7 +139,7 @@ final class Fleet: NSObject, ObservableObject {
 
     func evidence<T: Decodable>(_ action: Action, on target: String) async throws -> T {
         guard targets.contains(target), !offline.contains(target) else { throw Failure("Mac offline.") }
-        let data = try await request(action, target)
+        let data = try await request(action, target, account: machines[target]?.accountID)
         if let reply = try? JSONDecoder().decode([String: String].self, from: data), let error = reply["error"] {
             throw Failure(error)
         }
@@ -146,11 +154,16 @@ final class Fleet: NSObject, ObservableObject {
     }
 
     func remove(_ target: String) {
-        guard !target.isEmpty else { return }
+        guard !target.isEmpty, !acting.contains(target) else { return }
         targets.removeAll { $0 == target }
         schedule.remove(target)
         recent.remove(target)
         marks.forget(target)
+        launches.forget(target)
+        if pendingReveal?.launch.target == target { pendingReveal = nil }
+        accounts[target] = nil
+        UserDefaults.standard.set(accounts, forKey: "VerifiedAccounts")
+        recoveredDrafts[target] = nil
         if scope == target { scope = nil }
         machines[target] = nil
         errors[target] = nil
@@ -161,7 +174,11 @@ final class Fleet: NSObject, ObservableObject {
 
     private func save() { UserDefaults.standard.set(Array(targets.dropFirst()), forKey: "Macs") }
 
-    private func request(_ action: Action, _ target: String) async throws -> Data {
+    private func request(_ action: Action, _ target: String, account: String? = nil,
+                         timeout: TimeInterval? = nil) async throws -> Data {
+        #if WORKFLOW_TESTS
+        if let transport { return try await transport(action, target, account) }
+        #endif
         #if FACTORY_GALLERY
         throw Failure("The gallery uses only synthetic data.")
         #else
@@ -169,7 +186,7 @@ final class Fleet: NSObject, ObservableObject {
             throw Failure("Missing Mac reader. Rebuild the app.")
         }
         return try await Task.detached {
-            try Probe.run(action, on: target, script: script)
+            try Probe.run(action, on: target, script: script, timeout: timeout, account: account)
         }.value
         #endif
     }
@@ -185,9 +202,17 @@ final class Fleet: NSObject, ObservableObject {
                 do {
                     let data = try await request(.snapshot, target)
                     var mac = try JSONDecoder().decode(Mac.self, from: data)
+                    guard let account = mac.accountID, account.wholeMatch(of: /[a-f0-9]{64}/) != nil,
+                          accounts[target] == nil || accounts[target] == account else {
+                        throw Failure("Mac or login could not be verified. Check the connection before reconnecting.")
+                    }
                     let received = Date()
                     guard schedule.finish(target, ticket: read, success: true, now: received) else { return }
                     mac.id = target
+                    if accounts[target] == nil {
+                        accounts[target] = account
+                        UserDefaults.standard.set(accounts, forKey: "VerifiedAccounts")
+                    }
                     let previous = offline.contains(target) ? nil : machines[target]
                     mac.trackActivity(since: previous, now: received)
                     if previous == nil {
@@ -206,6 +231,7 @@ final class Fleet: NSObject, ObservableObject {
                     machines[target] = mac
                     updated[target] = received
                     errors[target] = nil
+                    revealCreated(on: mac)
                 } catch {
                     guard schedule.finish(target, ticket: read, success: false, now: Date()) else { return }
                     if machines[target] != nil && errors[target] == nil {
@@ -218,15 +244,8 @@ final class Fleet: NSObject, ObservableObject {
         }
     }
 
-    func start(_ runtime: String, project: String, initial: String, on target: String) {
-        guard available.contains(target), let mac = machines[target],
-              mac.supports("agentControls"), mac.projects.contains(project) else { return }
-        let nonce = PendingLaunch(target: target, runtime: runtime, project: project).begin()
-        perform(.start(runtime, project, nonce, host: mac.host, initial: initial), on: target)
-    }
-
-    func perform(_ action: Action, on target: String) {
-        guard available.contains(target) else { return }
+    func perform(_ action: Action, on target: String, launch: LaunchRequest? = nil) {
+        guard available.contains(target), let mac = machines[target], let account = mac.accountID else { return }
         acting.insert(target)
         notice = nil
         Task {
@@ -235,21 +254,23 @@ final class Fleet: NSObject, ObservableObject {
                 acting.remove(target)
                 refresh(only: target)
             }
+            let reply: [String: String]
             do {
-                let result = try await request(action, target)
-                let reply = try JSONDecoder().decode([String: String].self, from: result)
-                if case .start(let kind, let repo, let nonce, _, _) = action {
-                    PendingLaunch(target: target, runtime: kind, project: repo).finish(nonce, reply: reply)
-                }
-                notice = (reply["message"] ?? reply["error"] ?? "No confirmation from Herdr.")
+                let result = try await request(action, mac.destination, account: account)
+                reply = try JSONDecoder().decode([String: String].self, from: result)
             } catch {
-                notice = "No confirmation. Check Herdr before retrying. " + error.localizedDescription
+                reply = ["error": "No confirmation. Check Herdr before retrying. " + error.localizedDescription]
+            }
+            if let launch {
+                receiveLaunch(launch, reply: reply, from: mac)
+            } else {
+                notice = reply["message"] ?? reply["error"] ?? "No confirmation from Herdr."
             }
         }
     }
 }
 
-#if !FACTORY_GALLERY
+#if !FACTORY_GALLERY && !WORKFLOW_TESTS
 @main
 struct FactoryApp: App {
     @StateObject private var fleet = Fleet()

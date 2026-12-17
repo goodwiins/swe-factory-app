@@ -13,21 +13,17 @@ cp Info.plist "$app/Info.plist"
 cp .build/release/Factory "$app/MacOS/Factory"
 ditto .build/Sparkle/Sparkle.framework "$app/Frameworks/Sparkle.framework"
 codesign --force --sign - "$dir/SWE Factory Gallery.app"
-xcrun swiftc Tools/GalleryWindow.swift -o "$dir/window"
-for shot in terminal new-agent empty-projects workspace-warning; do
+for shot in terminal new-agent empty-projects workspace-warning recovery; do
     case "$shot" in
         terminal) args=(--terminal) ;;
         new-agent) args=(--launch-sheet) ;;
         empty-projects) args=(--launch-sheet --no-projects) ;;
         workspace-warning) args=(--launch-sheet --shared-project) ;;
+        recovery) args=(--launch-sheet --recovery) ;;
     esac
-    "$app/MacOS/Factory" "${args[@]}" &
+    GALLERY_OUTPUT="$PWD/$dir/$shot.png" "$app/MacOS/Factory" "${args[@]}" &
     pid=$!
-    window="$("$dir/window" "$pid")"
-    sleep 2
-    /usr/sbin/screencapture -x -o -l "$window" "$dir/$shot.png"
-    kill "$pid"
-    wait "$pid" 2>/dev/null || true
+    wait "$pid"
     pid=""
 done
 cp "$dir/"*.png docs/screenshots/
