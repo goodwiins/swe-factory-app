@@ -415,6 +415,8 @@ def inventory(records, *, for_control=False):
         proof = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         agents.append(dict(id=pane, name=name, kind=kind or "Agent", status=state,
                            workspace=label or wid, job=job, proof=proof, focused=a.get("focused") is True,
+                           sessionVerified=(isinstance(session, dict) and isinstance(session.get("value"), str)
+                                            and bool(session["value"].strip())),
                            controlReady=(not managed and wid in labels and isinstance(terminal, str)
                                          and TERMINAL.fullmatch(terminal) is not None
                                          and sum(isinstance(other, dict) and other.get("terminal_id") == terminal

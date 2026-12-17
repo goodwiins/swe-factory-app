@@ -8,14 +8,87 @@ struct LaunchWorkflowTests {
                        name: String = "sample", proof: String = "proof") -> Mac {
         let agent = Agent(id: "w1:p1", name: name, kind: "codex", status: state, workspace: name,
                           proof: proof, job: nil, focused: false, controlReady: true, changeSequence: 1,
-                          launchPending: false, interactiveReady: state == "idle")
+                          launchPending: false, interactiveReady: state == "idle", sessionVerified: true)
         return Mac(id: id, host: "Sample", chip: "", link: "", source: "offline", ram: 0, free: nil,
                    jobs: [], agents: [agent], projects: [project], herdrError: nil, recordError: false,
                    probeVersion: 1, capabilities: ["agentControls"], checkouts: [project: "original"],
                    accountID: id.isEmpty ? account : String(repeating: "b", count: 64))
     }
 
+    static func followUpDraftIdentity() async throws {
+        let fleet = Fleet()
+        let id = "laptop"
+        let laptop = sample(id, "payments")
+        func operation(_ mac: Mac) -> AgentOperation {
+            AgentOperation(target: TerminalTarget(mac: mac, agent: mac.agents[0]), kind: .prompt)
+        }
+        let original = operation(laptop)
+        let key = FollowUpKey(original.target)!
+        let text = "Private unsent task " + UUID().uuidString
+        fleet.targets = [id]
+        fleet.machines = [id: laptop]
+        fleet.updated[id] = Date()
+        var calls = 0
+        var response = ["outcome": "rejected", "error": "Changed"]
+        fleet.transport = { action, route, account in
+            guard let args = action.input else { throw Failure("Fixture stopped") }
+            precondition(route == "vpn" && account == laptop.accountID)
+            precondition(args.first == "prompt" && args.last == text && args[5] == "2")
+            calls += 1
+            return try JSONEncoder().encode(response)
+        }
+        let full = String(repeating: "é", count: 4096)
+        precondition(original.problem(full) == nil && original.problem(full + "a") != nil)
+        precondition(original.problem(" ") != nil && original.problem("\u{1b}") != nil)
+        fleet.followUps.edit(text, for: key)
+        fleet.errors[id] = "Offline"
+        precondition(!fleet.sendOperation(original, value: text))
+        fleet.errors[id] = nil
+        var next = laptop
+        next.route = "vpn"
+        next.agents[0].changeSequence = 2
+        fleet.machines[id] = next
+        precondition(!fleet.sendOperation(original, value: text))
+        let current = operation(next)
+        precondition(fleet.isCurrent(current) && FollowUpKey(current.target) == key)
+        precondition(fleet.followUps.drafts[key] == text && calls == 0)
+        var replacement = next
+        replacement.accountID = account
+        for other in [replacement, sample(id, "payments", proof: "another-session"), sample("", "payments")] {
+            precondition(fleet.followUps.drafts[FollowUpKey(operation(other).target)!] == nil)
+        }
+        replacement.agents[0].sessionVerified = false
+        precondition(FollowUpKey(operation(replacement).target) == nil)
+        precondition(!String(describing: UserDefaults.standard.dictionaryRepresentation()).contains(text))
+
+        func sendOnce() async {
+            fleet.errors[id] = nil
+            precondition(fleet.sendOperation(current, value: text))
+            precondition(!fleet.sendOperation(current, value: text))
+            while !fleet.acting.isEmpty || !fleet.loading.isEmpty { await Task.yield() }
+        }
+        await sendOnce()
+        precondition(calls == 1 && fleet.followUps.drafts[key] == text)
+        response = ["error": "Connection lost"]
+        await sendOnce()
+        precondition(calls == 2 && fleet.followUps.drafts.isEmpty)
+        let uncertain = fleet.followUps.unconfirmed[key]!.first!
+        precondition(uncertain.text == text)
+        fleet.followUps.edit(text, for: key)
+        response = ["outcome": "delivered"]
+        await sendOnce()
+        precondition(calls == 3 && fleet.followUps.drafts.isEmpty && fleet.followUps.unconfirmed[key]?.count == 1)
+        fleet.followUps.discard(uncertain)
+        precondition(fleet.followUps.unconfirmed.isEmpty)
+        fleet.followUps.edit(text, for: key)
+        fleet.followUps.receive(uncertain, reply: ["outcome": "uncertain"])
+        fleet.followUps.forget(id)
+        precondition(fleet.followUps.drafts.isEmpty && fleet.followUps.unconfirmed.isEmpty)
+        print("Follow-up disconnect, turn review, pane reuse, login, rejection, unknown and delivery passed")
+    }
+
     static func main() async throws {
+        try await followUpDraftIdentity()
         let suite = "test.launch.workflow." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

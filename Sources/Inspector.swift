@@ -190,7 +190,7 @@ struct Inspector: View {
                         .disabled(!item.mac.supports("terminalV1"))
                         if ["idle", "done"].contains(agent.status) {
                             controlButton("Send Task", "paperplane", .prompt, agent)
-                                .disabled(!agent.canPrompt)
+                                .disabled(!agent.canPrompt || agent.sessionVerified != true)
                         }
                         if agent.status == "working" {
                             controlButton("Interrupt…", "pause.circle", .interrupt, agent)
@@ -198,7 +198,10 @@ struct Inspector: View {
                         controlButton("Rename…", "pencil", .rename, agent)
                     }
                     .disabled(!canControl(agent))
-                    if ["idle", "done"].contains(agent.status) && !agent.canPrompt {
+                    if ["idle", "done"].contains(agent.status) && agent.sessionVerified != true {
+                        Text("Herdr hasn’t verified this session. Refresh before sending a follow-up.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else if ["idle", "done"].contains(agent.status) && !agent.canPrompt {
                         Text("Waiting for Herdr to confirm this agent is ready for a task.")
                             .font(.callout).foregroundStyle(.secondary)
                     }

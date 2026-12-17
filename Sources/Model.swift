@@ -41,6 +41,7 @@ struct Agent: Decodable, Identifiable {
     var changeSequence: UInt64?
     var launchPending: Bool?
     var interactiveReady: Bool?
+    var sessionVerified: Bool?
     var canPrompt: Bool {
         job == nil && controlReady == true && launchPending != true && interactiveReady == true
             && ["idle", "done"].contains(status)

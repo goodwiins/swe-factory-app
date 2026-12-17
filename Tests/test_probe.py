@@ -630,15 +630,13 @@ class ProbeTest(unittest.TestCase):
             probe.start("codex", "demo", NONCE)
         self.assertTrue(all(c[1] == "list" for c in self.calls))
 
-    def test_registered_name_cannot_silently_move_to_another_checkout(self):
-        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
-        key = probe.snapshot()["checkouts"]["demo"]
-        folder = self.root / "different"
-        folder.mkdir()
-        self.put("repos/demo.json", dict(name="demo", path=str(folder)))
-        with self.assertRaisesRegex(RuntimeError, "checkout changed"):
-            probe.start("claude", "demo", NONCE, checkout=key)
-        self.assertFalse(any(c[:2] == ("workspace", "create") for c in self.calls))
+    def test_only_attested_session_can_restore_text(self):
+        raw = self.add_independent()
+        for session in (None, {}, {"value": " "}, {"value": 1}, {"value": "private-session"}):
+            raw["agent_session"] = session
+            row = probe.snapshot()["agents"][-1]
+            self.assertEqual(row["sessionVerified"], session == {"value": "private-session"})
+            self.assertNotIn("private-session", json.dumps(row))
 
     def test_registered_name_cannot_silently_move_to_another_checkout(self):
         self.put("repos/demo.json", dict(name="demo", path=str(self.root)))

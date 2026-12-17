@@ -131,7 +131,7 @@ extension Agent {
     func sameObservation(as previous: Agent) -> Bool {
         proof == previous.proof && id == previous.id && status == previous.status &&
         launchPending == previous.launchPending && changeSequence == previous.changeSequence &&
-        interactiveReady == previous.interactiveReady
+        interactiveReady == previous.interactiveReady && sessionVerified == previous.sessionVerified
     }
 }
 

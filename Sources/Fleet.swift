@@ -21,6 +21,7 @@ final class Fleet: NSObject, ObservableObject {
     @Published var acting: Set<String> = []
     @Published var notice: String?
     @Published var launches = LaunchStore()
+    @Published var followUps = FollowUpStore()
     @Published var openedLaunch: String?
     var pendingReveal: LaunchRecord?
     private var accounts = UserDefaults.standard.dictionary(forKey: "VerifiedAccounts") as? [String: String] ?? [:]
@@ -188,6 +189,7 @@ final class Fleet: NSObject, ObservableObject {
         accounts[target] = nil
         UserDefaults.standard.set(accounts, forKey: "VerifiedAccounts")
         recoveredDrafts[target] = nil
+        followUps.forget(target)
         if pendingInspection?.id == target { pendingInspection = nil }
         if scope == target { scope = nil }
         machines[target] = nil
@@ -335,7 +337,7 @@ final class Fleet: NSObject, ObservableObject {
         }
     }
 
-    func perform(_ action: Action, on target: String, launch: LaunchRequest? = nil) {
+    func perform(_ action: Action, on target: String, launch: LaunchRequest? = nil, followUp: FollowUp? = nil) {
         guard available.contains(target), let mac = machines[target], let account = mac.accountID else { return }
         acting.insert(target)
         notice = nil
@@ -354,6 +356,13 @@ final class Fleet: NSObject, ObservableObject {
             }
             if let launch {
                 receiveLaunch(launch, reply: reply, from: mac)
+            } else if let followUp {
+                followUps.receive(followUp, reply: reply)
+                if followUps.unconfirmed[followUp.key]?.contains(where: { $0.id == followUp.id }) == true {
+                    notice = "Delivery unconfirmed. Check Herdr before sending again. Review the text in Send Task."
+                } else {
+                    notice = reply["error"] ?? reply["message"] ?? "Task sent to Herdr."
+                }
             } else {
                 notice = reply["message"] ?? reply["error"] ?? "No confirmation from Herdr."
             }
