@@ -32,7 +32,10 @@ class Feed:
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, port, *, demo=False, host=None, user=None):
+    def __init__(self, port, *, demo=False, host=None, user=None, serve_identity=False):
+        if serve_identity and (not host or not user or demo):
+            raise ValueError("Serve identity requires a live host and a user")
+        self.serve_identity = serve_identity
         self.demo, self.user = demo, user
         self.key = secrets.token_urlsafe(18)
         self.session = secrets.token_urlsafe(32)
@@ -70,13 +73,18 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if self.server.user and self.headers.get_all("Tailscale-User-Login") != [self.server.user]:
             return False
+        # Links from a message can navigate to the empty shell. Origin and site
+        # checks still apply to the stream, credentials and other resources.
+        if self.command == "GET" and self.path == "/" and self.headers.get("Sec-Fetch-Mode") == "navigate":
+            return True
         if self.headers.get("Sec-Fetch-Site") not in (None, "none", "same-origin"):
             return False
         origins = self.headers.get_all("Origin")
         return origins == [self.server.origin] or (not origins and self.command == "GET")
 
     def authenticated(self):
-        if self.server.demo:
+        # trusted() already checked the exact Tailscale Serve login and Host.
+        if self.server.demo or self.server.serve_identity:
             return True
         cookie = SimpleCookie()
         try:
@@ -105,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def do_POST(self):
-        if not self.trusted() or self.server.demo:
+        if not self.trusted() or self.server.demo or self.server.serve_identity:
             return self.reply(403)
         if self.path != "/api/session":
             return self.reply(404)
@@ -157,19 +165,23 @@ def main():
     mode.add_argument("--live", action="store_true", help="Poll this Mac and configured SSH targets")
     parser.add_argument("--mac", action="append", default=[], help="Trusted SSH alias (repeatable)")
     parser.add_argument("--port", type=int, default=9475)
-    parser.add_argument("--host", help="Exact HTTPS hostname of this Mac on Tailscale Serve")
+    parser.add_argument("--host", help="Exact HTTPS hostname of this Mac on Serve, including any nondefault port")
+    parser.add_argument("--serve-identity", action="store_true",
+                        help="Trust Tailscale Serve identity on a dedicated, trusted Mac without an extra key")
     parser.add_argument("--user", help="Exact Tailscale login allowed to connect")
     args = parser.parse_args()
-    if args.demo and (args.mac or args.host or args.user):
+    if args.demo and (args.mac or args.host or args.user or args.serve_identity):
         parser.error("Demo is local only and has no SSH targets")
-    if (args.host is not None or args.user is not None) and not (
-            args.host and re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net", args.host)
+    if (args.host is not None or args.user is not None or args.serve_identity) and not (
+            args.host and re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::[1-9][0-9]{0,4})?", args.host)
+            and (":" not in args.host or int(args.host.split(":")[1]) <= 65535)
             and args.user and re.fullmatch(r"[!-~]+", args.user)):
         parser.error("Supply both a Tailscale hostname and a login")
     if not (DIST / "index.html").is_file() or not (ROOT / ".build/web-monitor").is_file():
         parser.error("Run Web/build.sh first")
-    with Server(args.port, demo=args.demo, host=args.host, user=args.user) as http:
-        if not args.demo:
+    with Server(args.port, demo=args.demo, host=args.host, user=args.user,
+                serve_identity=args.serve_identity) as http:
+        if not args.demo and not args.serve_identity:
             try:
                 with open("/dev/tty", "w") as tty:
                     print("Monitor access key (changes on restart):", http.key, file=tty)

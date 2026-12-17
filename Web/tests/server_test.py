@@ -54,6 +54,27 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.request("/api/events", Cookie=cookie,
                                       **{"Tailscale-User-Login": "other@example.org"}).status, 403)
 
+    def test_serve_identity_on_separate_https_port(self):
+        for kwargs in [{}, dict(host="mini.example.ts.net"), dict(user="owner"),
+                       dict(host="mini.example.ts.net", user="owner", demo=True)]:
+            with self.assertRaises(ValueError):
+                Server(0, serve_identity=True, **kwargs)
+        self.server.serve_identity = True
+        self.server.host += ":8443"
+        self.server.origin += ":8443"
+        self.assertEqual(self.request("/api/events").status, 403)
+        self.headers.update(Host=self.server.host, Origin=self.server.origin)
+        self.assertEqual(self.request("/api/events").status, 200)
+        self.assertEqual(self.request("/api/session", self.server.key).status, 403)
+        self.assertEqual(self.request("/api/events", Origin="https://mini.example.ts.net").status, 403)
+        nav = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}
+        self.assertEqual(self.request("/", **nav).status, 200)
+        self.assertEqual(self.request("/api/events", **nav).status, 403)
+        del self.headers["Tailscale-User-Login"]
+        self.assertEqual(self.request("/api/events").status, 403)
+        self.assertEqual(self.request("/", **nav).status, 403)
+        self.assertEqual(self.request("/api/events", **{"Tailscale-User-Login": "other@example.org"}).status, 403)
+
     def test_origin_and_route_limits(self):
         self.assertEqual(self.request("/api/session", self.server.key, Origin="https://other").status, 403)
         self.assertEqual(self.request("/api/session", self.server.key,

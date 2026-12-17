@@ -43,10 +43,25 @@ Use a private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-se
 3. Open the HTTPS address printed by Serve. On iPhone or iPad, use Safari's **Share → Add to Home Screen**. On Android, use the browser's **Install app** or **Add to Home screen** action. Launch the installed app and enter the key there. The installed app can have separate storage from the browser.
 4. Stop both foreground commands with Control-C when finished. If access fails, check the exact hostname, signed-in user and the current key. Remote mode rejects requests sent directly to the loopback URL.
 
+### Running alongside an existing HTTPS service
+
+Keep the existing service on port 443. Choose a free HTTPS port and include it in the exact host name. For example, start the monitor with the following command and run `tailscale serve --https=8443 http://127.0.0.1:9476` in another terminal.
+
+```sh
+/usr/bin/python3 -ISB Web/server.py --live --mac macbook --port 9476 \
+  --host mini.example.ts.net:8443 --user me@example.com
+```
+
+The extra access key is the default. On a trusted single-user host, adding `--serve-identity` lets a login service run without a terminal. In that mode the configured Tailscale account can open the monitor directly on any of its permitted devices. It requires the exact hostname and the [user login header supplied by Serve](https://tailscale.com/docs/features/tailscale-serve#identity-headers) on every request. It trusts local processes on the host, which can supply headers directly to a loopback service. Keep the key on shared machines. Never forward the loopback port using an untrusted proxy.
+
+## Reading the board
+
+A live job with a free lease and no linked agent waits for work. An open PR can also be waiting without an agent. Missing or stale readings stay unconfirmed. In the combined queue, a home Mac can report a free lease while another Mac reports the same job as remote. When the verified identities and other evidence agree, the monitor keeps one complete record, preserving available CI failures. Differences in known checks, missing identity and conflicting phases can leave separate rows.
+
 ## What the monitor shares
 
 - The Swift reader uses the same snapshot command, SSH restrictions, 15-second polling schedule, backoff and shared-job reconciliation as the native app. A failed poll or a 45-second-old reading marks a Mac offline. A job may have a cached dashboard record while Herdr still reports a live worker.
-- The Python service binds only to loopback. It checks the host and request origin, checks the Serve user in remote mode and requires a session for the live event stream. Browser requests cannot choose a probe command, path or SSH target.
+- The Python service binds only to loopback. It checks the host and request origin, checks the Serve user in remote mode and requires a session for the live event stream unless Serve identity mode is explicitly selected. Browser requests cannot choose a probe command, path or SSH target.
 - Clients see job titles, issue and PR references, check summaries, dependency IDs, agent names and states, hostnames and memory. Treat that information as private. The feed excludes raw records, decision text, control proofs, SSH destinations and terminal contents.
 - Server-sent events update an open page. When disconnected, the page marks its in-memory readings stale. An offline reload shows only a reconnect screen. The service worker does not cache job data. This version has no background push notifications.
 
