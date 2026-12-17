@@ -8,18 +8,23 @@ struct GalleryApp: App {
     private let remote = "macbook-pro.local"
     private let agent = Agent(id: "w2:p1", name: "Index review", kind: "codex", status: "idle",
                               workspace: "Search index", proof: String(repeating: "a", count: 64), job: nil,
-                              focused: false, controlReady: true)
+                              focused: false, controlReady: true, interactiveReady: true)
 
     init() {
+        if CommandLine.arguments.contains("--recovery") {
+            UserDefaults.standard.register(defaults: ["pending..claude.example": "0123456789ab"])
+        }
+        let laptop = sample(remote)
         let samples = Fleet()
         samples.targets = ["", remote]
-        samples.machines = ["": sample(""), remote: sample(remote)]
+        samples.machines = ["": sample(""), remote: laptop]
         _fleet = StateObject(wrappedValue: samples)
     }
 
     private func sample(_ id: String) -> Mac {
         let shared = CommandLine.arguments.contains("--shared-project")
-        let projects = CommandLine.arguments.contains("--no-projects") ? [] : (shared ? ["example"] : ["example", "search"])
+        let single = shared || CommandLine.arguments.contains("--recovery")
+        let projects = CommandLine.arguments.contains("--no-projects") ? [] : (single ? ["example"] : ["example", "search"])
         let jobs = shared && id.isEmpty ? [
             Job(id: "2026-01-01-search", title: "Review search index", issue: "", repo: "example", phase: "coding",
                 hold: "", home: "Sample-Studio", lease: "", ci: "", pr: nil, round: nil, prURL: nil, issueURL: nil,
@@ -28,14 +33,15 @@ struct GalleryApp: App {
         return Mac(id: id, host: id.isEmpty ? "Sample-Studio" : "Sample-MacBook-Pro", chip: "Apple M5 Pro",
             link: id.isEmpty ? "This Mac" : "Thunderbolt", source: "live", ram: 48 * 1024 * 1024 * 1024,
             free: 65, jobs: jobs, agents: id.isEmpty ? [] : [agent], projects: projects,
-            herdrError: nil, recordError: false, probeVersion: 1, capabilities: ["agentControls", "terminalV1"])
+            herdrError: nil, recordError: false, probeVersion: 1, capabilities: ["agentControls", "terminalV1"],
+            checkouts: ["example": "afb12568", "search": "103464a8"], accountID: String(repeating: "a", count: 64))
     }
 
     var body: some Scene {
         Window("SWE Factory Gallery", id: "gallery") {
             Group {
                 if CommandLine.arguments.contains("--launch-sheet") {
-                    FactoryWindow().frame(width: 1060, height: 660)
+                    NewAgentSheet(destination: "").fixedSize()
                 } else {
                     AgentTerminal(target: TerminalTarget(mac: sample(remote), agent: agent))
                         .frame(width: 820, height: 480)
@@ -43,6 +49,48 @@ struct GalleryApp: App {
             }
             .allowsHitTesting(false)
             .environmentObject(fleet)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .task {
+                guard let output = ProcessInfo.processInfo.environment["GALLERY_OUTPUT"] else { return }
+                try? await Task.sleep(for: .seconds(2))
+                guard let window = NSApp.windows.first(where: { $0.canBecomeMain }),
+                      let view = window.contentView else { exit(1) }
+                if CommandLine.arguments.contains("--terminal") {
+                    // Keep the gallery out of the Stage Manager shelf during capture.
+                    window.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .canJoinAllApplications]
+                    window.level = .floating
+                    window.orderFrontRegardless()
+                    try? await Task.sleep(for: .seconds(1))
+                    guard window.windowNumber > 0 else { exit(1) }
+                    let capture = Process()
+                    capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), output]
+                    do { try capture.run() } catch { exit(1) }
+                    capture.waitUntilExit()
+                    guard capture.terminationStatus == 0, let frame = NSImage(contentsOfFile: output),
+                          frame.size.width >= window.frame.width * 0.9 else {
+                        print("Could not capture the full gallery window.")
+                        exit(1)
+                    }
+                    exit(0)
+                }
+                let size = view.bounds.size
+                guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+                    pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
+                bitmap.size = size
+                guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { exit(1) }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                NSColor.windowBackgroundColor.setFill()
+                view.bounds.fill()
+                view.displayIgnoringOpacity(view.bounds, in: context)
+                NSGraphicsContext.restoreGraphicsState()
+                guard let image = bitmap.representation(using: .png, properties: [:]) else { exit(1) }
+                do { try image.write(to: URL(fileURLWithPath: output)) } catch { exit(1) }
+                exit(0)
+            }
         }
         .windowResizability(.contentSize)
     }

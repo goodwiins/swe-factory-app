@@ -48,3 +48,27 @@ Status: not run. Version 0.5.0 shipped before these checks had evidence. On 2026
 4. Confirm sleep, window close and offline transitions detach. Verify canaries are absent from actual notifications, app logs and persisted app data.
 
 No live agents or jobs were opened or modified. The installed app was not replaced.
+
+## Launch workflow maintenance
+
+Based on app `d8e3e73`. The review fixture in `Tests/LaunchWorkflowTests.swift`
+uses the production submit handler with synthetic Macs and an intercepted
+transport. It checks switching projects immediately before submission, an
+explicit draft move, rejection before creation, an older reply arriving late,
+and a blocked agent between lookup and opening. Model tests cover older
+pending IDs, account changes, persistence and the UTF-8 limit.
+
+The reader tests simulate lost replies after workspace creation, agent start
+and prompt submission. The fake socket accepts prompts and renames without
+putting text in the CLI arguments. No lookup created a workspace or resent
+a task. A socket-path check initially disagreed with Herdr when using a custom
+config file or XDG config directory. The corrected resolver matched the CLI
+for both cases, the default socket and a named session.
+
+The six-job dashboard fixture failed against the earlier engine `a29870b`,
+which only accepts date-prefixed job IDs. It passed against engine main
+`0618cfe` with history and decisions. After installing the missing Playwright
+browsers, all 12 web checks passed. The macOS checks include the synthetic
+gallery and 20 forced disconnects on disposable loopback SSH connections.
+Real travel between connections, simultaneous physical clients, VoiceOver,
+notification delivery and installed upgrades remain unverified.

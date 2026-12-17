@@ -253,47 +253,6 @@ struct AgentReference: Codable, Hashable {
     }
 }
 
-struct PendingLaunch: Hashable {
-    let target: String
-    let runtime: String
-    let project: String
-
-    private var key: String { "pending.\(target).\(runtime).\(project)" }
-
-    func pendingID(in defaults: UserDefaults = .standard) -> String? {
-        defaults.string(forKey: key)
-    }
-
-    static func projects(on target: String, runtime: String, in defaults: UserDefaults = .standard) -> [String] {
-        let prefix = "pending.\(target).\(runtime)."
-        return defaults.dictionaryRepresentation().keys.compactMap { key in
-            guard key.hasPrefix(prefix), defaults.string(forKey: key) != nil else { return nil }
-            let project = String(key.dropFirst(prefix.count))
-            return project.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,39}/) == nil ? nil : project
-        }
-    }
-
-    // A stale confirmation dialog must never replace a newer pending launch.
-    func replace(_ expected: String, in defaults: UserDefaults = .standard) -> String? {
-        guard pendingID(in: defaults) == expected else { return nil }
-        defaults.removeObject(forKey: key)
-        return begin(in: defaults)
-    }
-
-    func begin(in defaults: UserDefaults = .standard) -> String {
-        if let pending = defaults.string(forKey: key) { return pending }
-        let nonce = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
-        defaults.set(nonce, forKey: key)
-        return nonce
-    }
-
-    func finish(_ nonce: String, reply: [String: String], in defaults: UserDefaults = .standard) {
-        guard reply["error"] == nil, reply["taskUnconfirmed"] == nil, reply["confirmedLaunch"] == nonce,
-              defaults.string(forKey: key) == nonce else { return }
-        defaults.removeObject(forKey: key)
-    }
-}
-
 enum Action: Sendable {
     case snapshot, hardware, history(String), decision(String, String)
     case focus(host: String, pane: String, proof: String)

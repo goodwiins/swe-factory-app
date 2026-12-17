@@ -293,8 +293,9 @@ def herdr_socket():
     # Resolve once per invocation the same way for inventory, input and attachment.
     if os.getenv("HERDR_SOCKET_PATH"):
         return os.environ["HERDR_SOCKET_PATH"]
-    config = os.getenv("HERDR_CONFIG_PATH")
-    folder = Path(config).parent if config else Path.home() / ".config/herdr"
+    # HERDR_CONFIG_PATH changes the TOML file only, not the socket directory.
+    config = os.getenv("XDG_CONFIG_HOME")
+    folder = (Path(config) if config and os.path.isabs(config) else Path.home() / ".config") / "herdr"
     session = os.getenv("HERDR_SESSION")
     if session:
         if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", session):

@@ -24,6 +24,14 @@ NONCE = "0123456789ab"
 
 
 class InputTransportTest(unittest.TestCase):
+    def test_socket_context(self):
+        with patch.dict(os.environ, {"HOME": "/tmp/home", "HERDR_CONFIG_PATH": "/tmp/custom.toml"}, clear=True):
+            self.assertEqual(probe.herdr_socket(), "/tmp/home/.config/herdr/herdr.sock")
+            os.environ.update(XDG_CONFIG_HOME="/tmp/config", HERDR_SESSION="desk")
+            self.assertEqual(probe.herdr_socket(), "/tmp/config/herdr/sessions/desk/herdr.sock")
+            os.environ["HERDR_SOCKET_PATH"] = "/tmp/override.sock"
+            self.assertEqual(probe.herdr_socket(), "/tmp/override.sock")
+
     def test_text_never_enters_argv_or_retries(self):
         for op, key in [("prompt", "text"), ("rename", "name")]:
             with self.subTest(op=op), patch.object(probe, "HERDR", "fixture"), \
