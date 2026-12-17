@@ -18,10 +18,16 @@ struct Job: Decodable, Identifiable {
     var heading: String { title.isEmpty ? id : title }
     var phaseName: String { phase == "pr-open" ? "PR open" : phase.capitalized }
 
-    func agrees(with other: Job) -> Bool {
-        phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
-        ci == other.ci && pr == other.pr && lease == other.lease && drift == other.drift &&
-        reasons == other.reasons
+    // One whole record must cover all evidence from the other copy. This is
+    // asymmetric: missing checks must never displace a reported CI failure.
+    func covers(_ other: Job, bothOnline: Bool) -> Bool {
+        let fresh = bothOnline && live && other.live
+        let remoteView = fresh && !home.isEmpty && lease == "free" && other.lease == "remote"
+        let noChecks = fresh && pr != nil && other.ci.isEmpty && (other.checks ?? []).isEmpty
+            && (other.moreChecks ?? 0) == 0 && !ci.isEmpty
+        return phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
+            (ci == other.ci || noChecks) && pr == other.pr && (lease == other.lease || remoteView) &&
+            drift == other.drift && reasons.filter { !noChecks || $0 != .failedChecks } == other.reasons
     }
 }
 
@@ -183,9 +189,13 @@ struct Item: Identifiable {
                     best = copies
                 }
             }
-            guard let first = best.min(by: { $0.host < $1.host }) else { continue }
-            let agree = best.allSatisfy { $0.job.agrees(with: first.job) }
-            let keep = agree ? [first.host] : best.map(\.host)
+            let complete = best.sorted { $0.host < $1.host }.first { candidate in
+                best.allSatisfy { other in
+                    candidate.job.covers(other.job, bothOnline: !disconnected.contains(candidate.host)
+                        && !disconnected.contains(other.host))
+                }
+            }
+            let keep = complete.map { [$0.host] } ?? best.map(\.host)
             for copy in copies where !keep.contains(copy.host) {
                 hidden[copy.host, default: []].insert(copy.job.id)
                 others[key, default: []].append(copy.name)

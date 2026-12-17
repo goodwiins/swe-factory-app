@@ -15,7 +15,7 @@ private struct Snapshot: Encodable {
         let attention: Bool
     }
     struct Ticket: Encodable {
-        let mac, id, title, issue, repo, phase, lane, ci: String
+        let mac, id, title, issue, repo, phase, lane, activity, ci: String
         let reasons, workers, checks, waits: [String]
         let pr: Int?
         let round, prURL, issueURL: String?
@@ -51,7 +51,7 @@ private struct Snapshot: Encodable {
                       j.id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]{0,120}/) != nil {
                 jobs.append(Ticket(mac: row.mac.id, id: j.id, title: j.heading, issue: j.issue,
                                    repo: j.repo, phase: j.phaseName, lane: row.lane.rawValue,
-                                   ci: j.ci, reasons: row.reasons, workers: row.otherWorkers,
+                                   activity: row.activityLabel, ci: j.ci, reasons: row.reasons, workers: row.otherWorkers,
                                    checks: (j.checks ?? []).map { "\($0.label) · \($0.state)" },
                                    waits: (j.dependencies ?? []).map(\.job), pr: j.pr,
                                    round: j.roundLabel, prURL: j.prURL, issueURL: j.issueURL,

@@ -105,9 +105,30 @@ extension Item {
         switch agent?.status {
         case "working": return .working
         case "idle", "done", "blocked": return .waiting
+        case nil where waitingReason != nil: return .waiting
         default: return .unknown
         }
     }
+    private var waitingReason: String? {
+        guard !isAgent, !offline, mac.source == "live", mac.herdrError == nil, !mac.recordError,
+              let job, job.live, job.record == nil, job.drift != true, !job.finished else { return nil }
+        if job.lease == "free" { return "No active lease" }
+        if job.lease == "remote" { return "Remote job" }
+        if job.phase == "pr-open" && job.lease.isEmpty { return "PR open" }
+        return nil
+    }
+
+    var activityLabel: String {
+        if activity == .offline { return "Mac offline" }
+        if activity == .working { return Activity.working.rawValue }
+        if let agent { return agent.status == "unknown" ? "Agent status unavailable" : agent.status.capitalized }
+        if let reason = reasons.first { return reason }
+        if mac.herdrError != nil { return "Herdr unavailable" }
+        if mac.recordError { return "Records unavailable" }
+        if job?.live != true || mac.source != "live" { return "Cached reading" }
+        return waitingReason ?? "No linked agent"
+    }
+
     var lane: JobLane {
         if snoozedUntil != nil { return .snoozed }
         if activity == .working { return .working }

@@ -74,6 +74,8 @@ function Ticket({ job, host, workers, select }: { job: Job, host: Host, workers:
       <Check ci={job.ci} />
       {job.reasons.length > 0 && job.reasons[0] !== 'CI failed' &&
         <span className="amber">{job.reasons[0]}</span>}
+      {job.live && !job.reasons.length && job.activity !== job.phase &&
+        (job.lane === 'Unconfirmed' || job.lane === 'Waiting') && <span>{job.activity}</span>}
       {!job.live && <span className="slate">Cached</span>}
     </span>
     <span className="ticket-footer">
@@ -132,6 +134,7 @@ function Details({ job, host, agents, workers, close }: {
     <h2 id="title">{job.title}</h2>
     <p>{[job.issue || job.id, job.repo, host.name].filter(Boolean).join(' · ')}</p>
     {!job.live && <p className="amber">Cached job · Mac last reached {lastSeen(host)}</p>}
+    {job.live && !agents.length && !workers.length && !job.reasons.length && <p>{job.activity}</p>}
     {workers.length > 0 && <p className="blue">Working on {workers.join(', ')}</p>}
     <div className="tags"><span className="phase">{job.phase}</span>{job.round}<Check ci={job.ci} /></div>
     {[...job.reasons, ...job.waits.map(id => 'Waiting on ' + id)].map((r, i) =>

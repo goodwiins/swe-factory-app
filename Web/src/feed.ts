@@ -13,7 +13,7 @@ export const lanes = ['Needs you', 'Working now', 'Waiting', 'Unconfirmed'] as c
 export type Lane = typeof lanes[number]
 export type Job = {
   mac: string, id: string, title: string, issue: string, repo: string, phase: string,
-  lane: Lane, ci: string, reasons: string[], checks: string[], workers: string[],
+  lane: Lane, activity: string, ci: string, reasons: string[], checks: string[], workers: string[],
   waits: string[], pr?: number, round?: string, prURL?: string, issueURL?: string, live: boolean
 }
 export type Snapshot = { demo: boolean, hosts: Host[], agents: Agent[], jobs: Job[] }
