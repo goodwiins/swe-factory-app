@@ -13,6 +13,9 @@ final class Fleet: NSObject, ObservableObject {
     var loading: Set<String> { schedule.loading }
     @Published var acting: Set<String> = []
     @Published var notice: String?
+    @Published private(set) var launchChecks: [String: AgentReference] = [:]
+    @Published private(set) var launchDrafts: [String: String] = [:]
+    @Published var recoveredDrafts: [String: [AgentReference: String]] = [:]
     @Published var scope: String? = nil {
         didSet { if oldValue != scope { rebuild() } }
     }
@@ -151,6 +154,7 @@ final class Fleet: NSObject, ObservableObject {
         schedule.remove(target)
         recent.remove(target)
         marks.forget(target)
+        recoveredDrafts[target] = nil
         if scope == target { scope = nil }
         machines[target] = nil
         errors[target] = nil
@@ -218,11 +222,46 @@ final class Fleet: NSObject, ObservableObject {
         }
     }
 
-    func start(_ runtime: String, project: String, initial: String, on target: String) {
-        guard available.contains(target), let mac = machines[target],
-              mac.supports("agentControls"), mac.projects.contains(project) else { return }
-        let nonce = PendingLaunch(target: target, runtime: runtime, project: project).begin()
-        perform(.start(runtime, project, nonce, host: mac.host, initial: initial), on: target)
+    func start(_ launch: PendingLaunch, checkout: String, initial: String, replacing old: String? = nil) -> Bool {
+        guard available.contains(launch.target), let mac = machines[launch.target], mac.supports("agentControls"),
+              mac.checkouts?[launch.project] == checkout, launch.pendingID() == old else { return false }
+        let nonce: String
+        if let old {
+            guard initial.isEmpty, let fresh = launch.replace(old) else { return false }
+            launchChecks[old] = nil
+            launchDrafts[old] = nil
+            nonce = fresh
+        } else {
+            nonce = launch.begin()
+        }
+        if !initial.isEmpty { launchDrafts[nonce] = initial }
+        perform(.start(launch.runtime, launch.project, nonce, host: mac.host, checkout: checkout, initial: initial),
+                on: launch.target)
+        return true
+    }
+
+    func checkLaunch(_ launch: PendingLaunch, nonce: String) {
+        guard launch.pendingID() == nonce, available.contains(launch.target),
+              let mac = machines[launch.target], mac.supports("agentControls") else { return }
+        launchChecks[nonce] = nil
+        perform(.recover(launch.runtime, launch.project, nonce, host: mac.host), on: launch.target)
+    }
+
+    func openLaunch(_ launch: PendingLaunch, nonce: String) -> Bool {
+        let host = launch.target
+        guard launch.pendingID() == nonce, available.contains(host), !loading.contains(host),
+              let ref = launchChecks[nonce], let mac = machines[host],
+              let item = ref.resolve(in: mac) else { return false }
+        if let draft = launchDrafts.removeValue(forKey: nonce) {
+            recoveredDrafts[host, default: [:]][ref] = draft
+        }
+        launch.finish(nonce, reply: ["confirmedLaunch": nonce])
+        launchChecks[nonce] = nil
+        scope = host
+        select(.agents)
+        selection = item.id
+        notice = "Opened the existing agent. Check Herdr before resending any task."
+        return true
     }
 
     func perform(_ action: Action, on target: String) {
@@ -238,12 +277,29 @@ final class Fleet: NSObject, ObservableObject {
             do {
                 let result = try await request(action, target)
                 let reply = try JSONDecoder().decode([String: String].self, from: result)
-                if case .start(let kind, let repo, let nonce, _, _) = action {
-                    PendingLaunch(target: target, runtime: kind, project: repo).finish(nonce, reply: reply)
+                switch action {
+                case .start(let kind, let repo, let nonce, _, _, _):
+                    let launch = PendingLaunch(target: target, runtime: kind, project: repo)
+                    if reply["pane"] == nil { launch.finish(nonce, reply: reply) }
+                    if launch.pendingID() == nil { launchDrafts[nonce] = nil }
+                case .recover(let kind, let repo, let nonce, _):
+                    if reply["confirmedLaunch"] == nonce, reply["error"] == nil,
+                       PendingLaunch(target: target, runtime: kind, project: repo).pendingID() == nonce,
+                       let pane = reply["pane"], let proof = reply["proof"] {
+                        launchChecks[nonce] = AgentReference(pane: pane, proof: proof)
+                    }
+                default: break
                 }
-                notice = (reply["message"] ?? reply["error"] ?? "No confirmation from Herdr.")
+                notice = reply["message"] ?? reply["error"] ?? "No confirmation from Herdr."
+                if case .start(let kind, let repo, let nonce, _, _, _) = action,
+                   PendingLaunch(target: target, runtime: kind, project: repo).pendingID() == nonce {
+                    notice = (notice ?? "") + " Open New Agent to check this launch."
+                }
             } catch {
-                notice = "No confirmation. Check Herdr before retrying. " + error.localizedDescription
+                let hint: String
+                if case .start = action { hint = "Open New Agent to check this launch." }
+                else { hint = "Check Herdr before retrying." }
+                notice = "No confirmation. " + hint + " " + error.localizedDescription
             }
         }
     }

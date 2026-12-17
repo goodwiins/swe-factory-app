@@ -90,6 +90,15 @@ def hostname():
     return metric("/usr/sbin/scutil", "--get", "LocalHostName") or socket.gethostname().split(".")[0]
 
 
+def account_id():
+    # Both routes must reach the same Mac and login. Keep raw hardware IDs out of snapshots.
+    record = metric("/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice")
+    match = re.search(r'"IOPlatformUUID"\s*=\s*"([0-9a-fA-F-]{36})"', record)
+    if not match:
+        return None
+    return hashlib.sha256(("factory-mac-v1:" + match[1].lower() + ":" + str(os.getuid())).encode()).hexdigest()
+
+
 def hardware():
     memory = metric("/usr/sbin/sysctl", "-n", "hw.memsize")
     free = re.search(r"percentage:\s*(\d+)%", metric("/usr/bin/memory_pressure", "-Q"))
@@ -109,7 +118,7 @@ def hardware():
         link = label
     host = hostname()
     chip = metric("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")
-    return dict(host=host, chip=chip, ram=int(memory) if memory.isdigit() else 0,
+    return dict(host=host, accountID=account_id(), chip=chip, ram=int(memory) if memory.isdigit() else 0,
                 free=int(free[1]) if free else None, link=link)
 
 
@@ -325,6 +334,7 @@ def activity_fields(agent, state):
                              if c.isspace() or not unicodedata.category(c).startswith("C")), 80)
     seq = agent.get("state_change_seq")
     return dict(activityLabel=label if isinstance(label, str) and label else None,
+                interactiveReady=agent.get("interactive_ready") is True,
                 changeSequence=seq if type(seq) is int and 0 < seq < 2**64 else None,
                 launchPending=agent.get("launch_pending") is True)
 
@@ -421,6 +431,14 @@ def projects():
     return result
 
 
+def checkout_id(folder):
+    try:
+        info = os.stat(folder)
+    except OSError:
+        return None
+    return hashlib.sha256(json.dumps([folder, info.st_dev, info.st_ino]).encode()).hexdigest()
+
+
 def snapshot():
     data = dashboard()
     source = data["source"] if data else "offline"
@@ -442,9 +460,10 @@ def snapshot():
     if data and isinstance(data.get("command"), dict) and data["command"].get("status") == "loading":
         source = "loading"
     capabilities = [] if error or record_error else ["agentControls", "terminalV1"]
+    checkouts = {name: key for name, path in projects().items() if (key := checkout_id(path))}
     return dict(hardware(), source=source, jobs=list(jobs.values()), agents=agents,
                 probeVersion=PROBE_VERSION, capabilities=capabilities,
-                projects=sorted(projects()), herdrError=error, recordError=record_error)
+                projects=sorted(checkouts), checkouts=checkouts, herdrError=error, recordError=record_error)
 
 
 def focus(host, pane, proof):
@@ -509,6 +528,8 @@ def control(action, host, pane, proof, expected_state, sequence, value, *, launc
     if state != expected_state or sequence != str(agent["changeSequence"] or ""):
         raise RuntimeError("Agent state changed. Refresh before trying again.")
     if action == "prompt" and state in ("idle", "done"):
+        if not agent["interactiveReady"]:
+            raise RuntimeError("Herdr has not confirmed that this agent is ready for a task.")
         args, message = ("prompt", pane, prompt_text(value)), "Task sent to Herdr."
     elif action == "interrupt" and state == "working" and value == "":
         args, message = ("send-keys", pane, "esc"), "Escape sent. The agent was not stopped."
@@ -521,7 +542,7 @@ def control(action, host, pane, proof, expected_state, sequence, value, *, launc
     return {"message": message}
 
 
-def start(kind, project, nonce, *, host=None, initial=""):
+def start(kind, project, nonce, *, host=None, initial="", recover=False, checkout=None):
     if host is not None and (not host or host != hostname()):
         raise RuntimeError("The target Mac changed. Refresh before trying again.")
     if initial != "":
@@ -530,9 +551,8 @@ def start(kind, project, nonce, *, host=None, initial=""):
         raise RuntimeError("Factory ownership could not be checked on this Mac.")
     if kind not in ("codex", "claude"):
         raise RuntimeError("Choose Codex or Claude Code.")
-    cwd = projects().get(project)
-    if not cwd:
-        raise RuntimeError("This Factory project is unavailable on this Mac. Refresh and choose a project.")
+    if recover and initial:
+        raise RuntimeError("A launch check cannot send a task.")
     if not re.fullmatch(r"[a-f0-9]{12}", nonce):
         raise RuntimeError("Invalid launch ID.")
     # Local and SSH probes share the destination user's cache. Keep the empty
@@ -545,7 +565,7 @@ def start(kind, project, nonce, *, host=None, initial=""):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return {"error": "Launch already in progress. Check Herdr before retrying."}
-            return start_locked(kind, cwd, nonce, host, initial)
+            return start_locked(kind, project, nonce, host, initial, recover, checkout)
     except OSError:
         raise RuntimeError("Could not coordinate this launch. Check Herdr before retrying.") from None
 
@@ -561,8 +581,10 @@ def launch_ready(agent, kind):
             and (state == "working" or (state in ("idle", "done") and agent.get("interactive_ready") is True)))
 
 
-def start_locked(kind, cwd, nonce, host, initial):
+def start_locked(kind, project, nonce, host, initial, recover, checkout):
     name = "desk-" + kind + "-" + nonce
+    if not recover and project not in projects():
+        raise RuntimeError("This Factory project is unavailable on this Mac. Refresh and choose a project.")
     agents = herdr("agent", "list").get("agents")
     spaces = herdr("workspace", "list").get("workspaces")
     if not isinstance(agents, list) or not isinstance(spaces, list):
@@ -572,10 +594,20 @@ def start_locked(kind, cwd, nonce, host, initial):
     if previous or workspaces:
         if (len(previous) == len(workspaces) == 1 and launch_ready(previous[0], kind)
                 and previous[0]["workspace_id"] == workspaces[0].get("workspace_id")):
-            return {"confirmedLaunch": nonce,
-                    "message": name + " already running. No duplicate started. No task sent on retry."}
+            records, error = sessions()
+            matches = [a for a in inventory(records, for_control=True)
+                       if a["identity"] == agent_identity(previous[0]) and a["workspace"] == name
+                       and a["controlReady"] and a["turn"] == agent_turn(previous[0])]
+            if not error and len(matches) == 1:
+                return {"confirmedLaunch": nonce, "pane": matches[0]["id"], "proof": matches[0]["proof"],
+                        "message": name + " already running. No duplicate started. No task sent on retry."}
         return {"error": "Unconfirmed launch " + name + " still exists. Check the agent and workspace "
                          "in Herdr before retrying. No workspace created or task sent."}
+    if recover:
+        return {"error": "No matching workspace found. Check Herdr before starting another agent."}
+    cwd = projects().get(project)
+    if not cwd or (checkout is not None and checkout_id(cwd) != checkout):
+        raise RuntimeError("Factory checkout changed. Refresh and choose the project again.")
     try:
         created = herdr("workspace", "create", "--label", name, "--cwd", cwd, "--no-focus")
         root_pane = created.get("root_pane")
@@ -601,8 +633,8 @@ def start_locked(kind, cwd, nonce, host, initial):
             control("prompt", host, pane, selected["proof"], selected["status"],
                     str(selected["changeSequence"] or ""), initial, launch=agent)
         except RuntimeError:
-            return {"confirmedLaunch": nonce,
-                    "message": "Started " + name + ". Initial task unconfirmed; check Herdr before sending again."}
+            return {"confirmedLaunch": nonce, "taskUnconfirmed": "true",
+                    "message": "Started " + name + ". Initial task unconfirmed. Check Herdr before sending again."}
         return {"confirmedLaunch": nonce, "message": "Started " + name + " and sent its initial task."}
     return {"confirmedLaunch": nonce, "message": "Started " + name + " in Herdr."}
 
@@ -618,11 +650,21 @@ def input_action():
         raise RuntimeError("Invalid action payload.") from None
     if len(args) == 4 and args[0] == "focus":
         return focus(*args[1:])
-    if len(args) == 6 and args[0] == "start":
-        return start(*args[1:4], host=args[4], initial=args[5])
+    if len(args) == 7 and args[0] == "start":
+        return start(*args[1:4], host=args[4], checkout=args[5], initial=args[6])
+    if len(args) == 5 and args[0] == "recover":
+        return start(*args[1:4], host=args[4], recover=True)
     if len(args) == 7 and args[0] in ("prompt", "interrupt", "rename"):
         return control(*args)
     raise RuntimeError("Unknown action.")
+
+
+def verified_args(args):
+    if args[:1] == ["bound"]:
+        if len(args) < 3 or not args[1] or args[1] != account_id():
+            raise RuntimeError("This connection now reaches a different Mac or login. Refresh before continuing.")
+        return args[2:]
+    return args
 
 
 def main(args):
@@ -643,12 +685,13 @@ def main(args):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) == 5 and sys.argv[1] == "attach":
-            attach(*sys.argv[2:])
+        args = verified_args(sys.argv[1:])
+        if len(args) == 4 and args[0] == "attach":
+            attach(*args[1:])
         else:
-            print(json.dumps(main(sys.argv[1:])))
+            print(json.dumps(main(args)))
     except RuntimeError as error:
-        if sys.argv[1:2] == ["attach"]:
+        if sys.argv[1:2] == ["attach"] or (sys.argv[1:2] == ["bound"] and sys.argv[3:4] == ["attach"]):
             print(str(error), file=sys.stderr)
             sys.exit(1)
         print(json.dumps({"error": str(error)}))

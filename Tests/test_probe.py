@@ -72,7 +72,7 @@ class ProbeTest(unittest.TestCase):
     def add_independent(self, state="idle"):
         self.spaces.append(dict(workspace_id="wA", label="Review"))
         agent = dict(name="review", workspace_id="wA", pane_id="wA:p1", terminal_id="term_123a",
-                     agent_status=state, agent="codex", agent_session={"kind": "codex", "value": "sample"})
+                     agent_status=state, interactive_ready=True, agent="codex", agent_session={"kind": "codex", "value": "sample"})
         self.agents.append(agent)
         return agent
 
@@ -557,6 +557,16 @@ class ProbeTest(unittest.TestCase):
             probe.start("codex", "demo", NONCE)
         self.assertFalse(self.calls)
 
+    def test_registered_name_cannot_silently_move_to_another_checkout(self):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        key = probe.snapshot()["checkouts"]["demo"]
+        folder = self.root / "different"
+        folder.mkdir()
+        self.put("repos/demo.json", dict(name="demo", path=str(folder)))
+        with self.assertRaisesRegex(RuntimeError, "checkout changed"):
+            probe.start("claude", "demo", NONCE, checkout=key)
+        self.assertFalse(any(c[:2] == ("workspace", "create") for c in self.calls))
+
     def test_snapshot_only_lists_available_projects_on_this_mac(self):
         (self.root / "project").mkdir()
         (self.root / "home-link").symlink_to(self.root, target_is_directory=True)
@@ -595,6 +605,50 @@ class ProbeTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 probe.start(*args)
         self.assertEqual(self.calls, [])
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_prompt_requires_explicit_readiness(self, hostname):
+        raw = self.add_independent()
+        for kind in ("codex", "claude"):
+            for state in ("idle", "done", "working", "blocked", "starting"):
+                for ready in (None, False, True):
+                    raw.update(agent=kind, agent_status=state)
+                    raw.pop("interactive_ready", None)
+                    if ready is not None:
+                        raw["interactive_ready"] = ready
+                    row = probe.snapshot()["agents"][-1]
+                    self.assertEqual(row["interactiveReady"], ready is True)
+                    self.calls.clear()
+                    args = ("Sample", row["id"], row["proof"], state, "")
+                    if ready and state in ("idle", "done"):
+                        probe.control("prompt", *args, "test")
+                        self.assertEqual(self.calls[-1][:2], ("agent", "prompt"))
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            probe.control("prompt", *args, "test")
+                        self.assertFalse(any(c[:2] == ("agent", "prompt") for c in self.calls))
+                    if state == "working":
+                        probe.control("interrupt", *args, "")
+                        self.assertEqual(self.calls[-1][:2], ("agent", "send-keys"))
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_check_previous_launch_never_creates_or_sends(self, hostname):
+        name = "desk-claude-" + NONCE
+        def check():
+            return probe.start("claude", "demo", NONCE, host="Sample", recover=True)
+        self.assertIn("error", check())
+        self.spaces.append(dict(workspace_id="w2", label=name))
+        self.assertIn("error", check())
+        self.agents.append(self.launched(name, "claude"))
+        for state in ("idle", "working", "done"):
+            self.agents[-1]["agent_status"] = state
+            result = check()
+            self.assertEqual(result["confirmedLaunch"], NONCE)
+            self.assertEqual(result["pane"], "w2:p1")
+            self.assertEqual(result["proof"], probe.snapshot()["agents"][-1]["proof"])
+        self.agents.append(dict(self.agents[-1]))
+        self.assertIn("error", check())
+        self.assertTrue(all(call[1] == "list" for call in self.calls))
 
     def test_no_duplicate_after_lost_start_reply(self):
         self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
@@ -670,6 +724,22 @@ class HardwareTest(unittest.TestCase):
         with patch.object(probe, "metric", metric), \
                 patch.dict(os.environ, {"SSH_CONNECTION": peer + " 50000 192.0.2.2 22"}):
             return read_hardware()["link"], [c for c in calls if c[0] == "/sbin/route"]
+
+    def test_account_binding_rejects_changes_before_action_or_attachment(self):
+        sample = "11223344-1234-5678-90ab-000000001234"
+        def metric(*args):
+            return '"IOPlatformUUID" = "' + sample + '"' if args[0] == "/usr/sbin/ioreg" else ""
+        with patch.object(probe, "metric", side_effect=metric):
+            account = probe.account_id()
+            self.assertEqual(len(account), 64)
+            self.assertNotIn(sample, json.dumps(read_hardware()))
+            for action in (["input"], ["attach", "Sample", "w1:p2", "proof"]):
+                args = ["bound", account] + action
+                self.assertEqual(probe.verified_args(args), action)
+                with patch.object(os, "getuid", return_value=os.getuid() + 1), self.assertRaises(RuntimeError):
+                    probe.verified_args(args)
+                with patch.object(probe, "metric", return_value=""), self.assertRaises(RuntimeError):
+                    probe.verified_args(args)
 
     def test_return_route_for_ipv4_and_ipv6_peers(self):
         link, routes = self.link("192.0.2.1")

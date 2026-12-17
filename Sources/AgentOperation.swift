@@ -43,7 +43,8 @@ struct AgentOperationSheet: View {
 
     private var current: Bool {
         let target = operation.target
-        return fleet.targets.contains(target.mac.id) && target.isCurrent(on: fleet.machines[target.mac.id],
+        return (operation.kind != .prompt || target.agent.canPrompt)
+            && fleet.targets.contains(target.mac.id) && target.isCurrent(on: fleet.machines[target.mac.id],
             offline: fleet.offline.contains(target.mac.id), sameTurn: true)
     }
 
