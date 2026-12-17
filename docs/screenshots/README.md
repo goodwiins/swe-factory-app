@@ -152,6 +152,12 @@ Open **New Agent** on the original Mac. **Check Previous Launch** looks up the s
 
 [![New Agent showing a previous Claude launch while Codex is selected](recovery.png)](recovery.png)
 
+### Independent agent alerts
+
+Use the bell in **All agents** to get alerts when an independent agent finishes or becomes blocked. Opening a notification checks the Mac, login and agent again before showing the inspector.
+
+[![Independent agent inspector with notifications enabled](agent-alerts.png)](agent-alerts.png)
+
 ### Review a follow-up
 
 After a disconnect, reopen **Send Task** on the same session. Choose **Review Draft** to edit the unsent text. If delivery was uncertain, check Herdr before sending any more input.

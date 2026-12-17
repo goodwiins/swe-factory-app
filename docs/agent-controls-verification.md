@@ -70,8 +70,10 @@ which only accepts date-prefixed job IDs. It passed against engine main
 `0618cfe` with history and decisions. After installing the missing Playwright
 browsers, all 12 web checks passed. The macOS checks include the synthetic
 gallery and 20 forced disconnects on disposable loopback SSH connections.
+
 The first maintenance PR build hit a Swift 6.3.3 compiler crash generating
-the project picker binding. The replacement uses an explicit setter closure.
+the project picker binding. An explicit setter closure fixed the build on the
+same toolchain at app revision `c9a119d`. Both Mac and web CI passed.
 The 0.6 tests exercise a cold alternate connection, a mismatched login,
 an expired turn, reuse of a pane, an unsent draft and a lost follow-up reply.
 Read-only lookup requires a unique matching blocked workspace and agent.

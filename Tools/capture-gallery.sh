@@ -14,6 +14,10 @@ cp .build/release/Factory "$app/MacOS/Factory"
 ditto .build/Sparkle/Sparkle.framework "$app/Frameworks/Sparkle.framework"
 codesign --force --sign - "$dir/SWE Factory Gallery.app"
 for shot in terminal new-agent empty-projects workspace-warning recovery routes agent-alerts follow-up blocked-inspector blocked-launch owner-hold; do
+    if ! grep -Fq "]($shot.png)" docs/screenshots/README.md; then
+        echo "Add $shot.png to the screenshot gallery index." >&2
+        exit 1
+    fi
     case "$shot" in
         terminal) args=(--terminal) ;;
         new-agent) args=(--launch-sheet) ;;
