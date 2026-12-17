@@ -1,10 +1,10 @@
 # SWE Factory for Mac in screenshots
 
 Follow a job from the queue to its Herdr pane, then compare the readings from two Macs.
-These are native macOS screenshots from a test build with sample jobs, agents and connections.
+The native app and web monitor screenshots use sample jobs, agents and connections.
 The examples use simulated actions. Select any image to see it at full resolution.
 
-[Jobs](#jobs) · [Herdr agents](#herdr-agents) · [Macs](#macs) · [Shared jobs](#shared-jobs) · [Connection problems](#connection-problems)
+[Jobs](#jobs) · [Herdr agents](#herdr-agents) · [Macs](#macs) · [Shared jobs](#shared-jobs) · [Connection problems](#connection-problems) · [Web monitor](#web-monitor)
 
 ## Jobs
 
@@ -203,3 +203,15 @@ When a poll fails, the last reading stays visible. Actions on that Mac stay disa
 [![Disconnected MacBook Pro showing its last reading and a failed SSH connection](disconnected.png)](disconnected.png)
 
 [Back to the app and setup guide](../../README.md)
+
+## Web monitor
+
+[Run the sample or connect your Macs](../../Web/README.md). The phone starts with a list grouped by activity. On a tablet, the Macs view shows each computer’s agents and estimated free memory side by side.
+
+| Phone | Tablet |
+| --- | --- |
+| [![Phone list of eight sample jobs](web-phone.png)](web-phone.png) | [![Tablet with separate Mac mini and MacBook Pro readings](web-tablet.png)](web-tablet.png) |
+
+The desktop board groups shared jobs once and shows who needs attention.
+
+[![Desktop board with sample jobs in four lanes](web-desktop.png)](web-desktop.png)
