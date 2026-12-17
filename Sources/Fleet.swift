@@ -202,9 +202,21 @@ final class Fleet: NSObject, ObservableObject {
         UserDefaults.standard.set(try? JSONEncoder().encode(alternates), forKey: "AlternateRoutes")
     }
 
+    func alternateSetupReason(for id: String) -> String? {
+        guard !id.isEmpty, targets.contains(id), let mac = machines[id], mac.destination == id,
+              let account = mac.accountID, account.wholeMatch(of: /[a-f0-9]{64}/) != nil,
+              !offline.contains(id) else {
+            return "Connect to \(id) and refresh first. Verify the alternate before disconnecting the cable."
+        }
+        if acting.contains(id) { return "Waiting for the current action to finish." }
+        return nil
+    }
+
     func verifyAlternate(_ address: String, for id: String) async throws {
-        guard canAdd(address), !id.isEmpty, !acting.contains(id), let primary = machines[id],
-              primary.accountID != nil else { throw Failure("Refresh the primary connection first.") }
+        if let reason = alternateSetupReason(for: id) { throw Failure(reason) }
+        guard canAdd(address), alternates[id] == nil, let primary = machines[id] else {
+            throw Failure("Use a different SSH destination that isn’t already saved.")
+        }
         acting.insert(id)
         defer { acting.remove(id) }
         let data = try await request(.hardware, address)

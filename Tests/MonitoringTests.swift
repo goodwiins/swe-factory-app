@@ -45,6 +45,14 @@ struct MonitoringTests {
         precondition(tried == ["cable"] && restored.destination == "cable")
         let rejected = try? await AlternateRoute.poll("cable", alternate: backup, expected: nil) { _ in other }
         precondition(rejected == nil)
+        let conflict = try? await AlternateRoute.poll("cable", alternate: persisted, expected: other.accountID) { _ in
+            preconditionFailure("Conflicting saved identities must never be used")
+        }
+        precondition(conflict == nil)
+        let disconnected = try? await AlternateRoute.poll("cable", alternate: persisted, expected: cable.accountID) { _ in
+            throw Failure("No route")
+        }
+        precondition(disconnected == nil)
     }
 
     static func controlTargets() {

@@ -345,16 +345,25 @@ struct AlternateConnection: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label("SSH connections", systemImage: "network").font(.headline)
                 LabeledContent("Preferred", value: id)
-                if let alternate = fleet.alternates[id] {
-                    LabeledContent("Alternate", value: alternate.address)
-                    if let mac = fleet.machines[id] {
-                        LabeledContent(fleet.offline.contains(id) ? "Last used" : "In use", value: mac.destination)
+                LabeledContent("Alternate", value: fleet.alternates[id]?.address ?? "None")
+                if let mac = fleet.machines[id] {
+                    LabeledContent(fleet.offline.contains(id) ? "Last used" : "In use", value: mac.destination)
+                    if let date = fleet.updated[id] {
+                        LabeledContent("Last verified", value: date.formatted(date: .abbreviated, time: .shortened))
                     }
+                }
+                Text("Only monitoring switches automatically. Reopen terminals after a switch.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if fleet.alternates[id] != nil {
                     Button("Remove Alternate") { fleet.forgetAlternate(for: id) }
                         .disabled(fleet.acting.contains(id))
                 } else {
-                    Text("Add a trusted SSH destination for the same Mac and login. Only monitoring switches automatically. Reopen terminals after a switch.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    let reason = fleet.alternateSetupReason(for: id)
+                    Text(reason ?? "Before unplugging the cable, verify a second SSH destination for this Mac and login.")
+                        .font(.callout)
+                    if reason == nil && !address.isEmpty && !fleet.canAdd(address) {
+                        Text("Use a valid SSH destination that isn’t already saved.").foregroundStyle(.orange)
+                    }
                     HStack {
                         TextField("Alternate SSH destination", text: $address).textFieldStyle(.roundedBorder)
                         Button("Verify & Add") {
@@ -366,7 +375,7 @@ struct AlternateConnection: View {
                                     address = ""
                                 } catch { self.error = error.localizedDescription }
                             }
-                        }.disabled(!fleet.canAdd(address) || fleet.machines[id]?.accountID == nil)
+                        }.disabled(!fleet.canAdd(address) || reason != nil)
                     }.disabled(fleet.acting.contains(id))
                     if let error { Text(error).foregroundStyle(.orange) }
                 }

@@ -25,7 +25,13 @@ struct LaunchWorkflowTests {
         let local = sample("", "catalog")
         let laptop = sample("laptop", "payments")
         fleet.targets = ["", "laptop"]
+        precondition(fleet.alternateSetupReason(for: "laptop")?.contains("refresh") == true)
+        do {
+            try await fleet.verifyAlternate("laptop-vpn", for: "laptop")
+            preconditionFailure("An unpaired laptop must establish its identity first")
+        } catch {}
         fleet.machines = ["": local, "laptop": laptop]
+        precondition(fleet.alternateSetupReason(for: "laptop") == nil)
         fleet.updated = ["": Date(), "laptop": Date()]
         fleet.scope = "laptop"
         fleet.scope = nil
@@ -33,6 +39,7 @@ struct LaunchWorkflowTests {
         precondition(fleet.preferredLaunchTarget() == "laptop")
         fleet.errors["laptop"] = "Offline"
         precondition(fleet.preferredLaunchTarget() == nil)
+        precondition(fleet.alternateSetupReason(for: "laptop") != nil)
         fleet.errors["laptop"] = nil
         precondition(fleet.launches.records.first?.launch.runtime == "claude")
         let a = LaunchDestination(local, project: "catalog", runtime: "codex")!

@@ -86,7 +86,10 @@ struct AlternateRoute: Codable, Equatable {
     static func poll(_ id: String, alternate: Self?, expected: String?,
                      read: (String) async throws -> Mac) async throws -> Mac {
         let routes = [id] + (alternate.map { [$0.address] } ?? [])
-        let account = alternate?.account ?? expected
+        if let expected, let alternate, alternate.account != expected {
+            throw Failure("The saved alternate belongs to another Mac or login. Remove it and verify again.")
+        }
+        let account = expected ?? alternate?.account
         var failures = [String]()
         for route in routes {
             do {
