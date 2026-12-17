@@ -113,9 +113,30 @@ def hardware():
                 free=int(free[1]) if free else None, link=link)
 
 
+def dashboard_owned(local, port):
+    # Without root, lsof cannot see another user's sockets. Trust the dashboard
+    # only when this user owns the server end of this very connection, so a
+    # listener that takes the port later cannot answer. No answer from lsof
+    # counts as untrusted, like no dashboard.
+    out = metric("/usr/sbin/lsof", "-nP", "-iTCP@127.0.0.1:" + str(local), "-sTCP:ESTABLISHED", "-Fun")
+    server = "n127.0.0.1:{}->127.0.0.1:{}".format(port, local)
+    uid = None
+    for line in out.splitlines():
+        if line.startswith("p"):
+            uid = None
+        elif line.startswith("u"):
+            uid = line[1:]
+        elif line == server and uid == str(os.getuid()):
+            return True
+    return False
+
+
 def dashboard_json(path, port):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
     try:
+        conn.connect()
+        if not dashboard_owned(conn.sock.getsockname()[1], port):
+            return None
         conn.request("GET", path)
         response = conn.getresponse()
         if response.status != 200 or not response.getheader("X-Factory-UI-Version"):
