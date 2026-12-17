@@ -1,13 +1,18 @@
-## SWE Factory 0.5.1
+## SWE Factory 0.6.0
 
-- Before sending the first task, SWE Factory checks that the agent, session and turn still match the launch. If any of them changed, check Herdr before sending the task yourself.
-- After a lost reply, retrying the same launch checks for an existing workspace. Recovering an existing agent leaves its task alone.
-- Active jobs, review history and decisions now recognize the full range of Factory job IDs.
-- The app discards outdated Mac readings after agent actions, reports reader timeouts and recognizes IPv6 return routes.
+### Start and recover agents
 
-These controls require a verified independent agent. Factory-managed jobs keep their existing ownership and approval process. The app disables controls when it cannot verify ownership.
+- **New Agent** uses the selected agent’s Mac when you’re viewing all Macs. Each draft stays with the Mac, login, Factory checkout and runtime you chose. Use **Saved drafts → Move Draft Here** to transfer it.
+- If the checkout changes before creation, choose the project again and review the draft. If the connection drops during launch, use **Check Previous Launch**. It looks up the original workspace without creating another agent or resending your task.
+- **Send Task** lets you review an unsent follow-up after reconnecting to the same verified session. If delivery is uncertain, check Herdr before sending again. Draft text stays in memory until you quit. Unconfirmed launch IDs survive a restart.
 
-The embedded terminal is a preview. Simultaneous viewers and physical network interruptions still need testing on two Macs. See the [verification notes](https://github.com/goodwiins/swe-factory-app/blob/v0.5.1/docs/agent-controls-verification.md).
+### Work across two Macs
+
+- Before unplugging the cable, open **Macs → SSH connections** and verify a second SSH destination for the same Mac and login. Monitoring can switch connections automatically. Reopen the terminal yourself after a switch.
+- Turn on the bell in **All agents** to get notified when an independent agent finishes or becomes blocked. Opening a notification rechecks the original agent.
+- Inspect a blocked launch without confirming it. Compare lease readings when Macs disagree about a job’s owner. For a hold or escalation, use **Copy Job ID** to continue in the Factory owner session. Approvals stay there.
+
+See the [screenshot gallery](https://github.com/goodwiins/swe-factory-app/blob/v0.6.0/docs/screenshots/README.md). The embedded terminal remains a preview. Simultaneous viewers, physical network interruptions, sleep, VoiceOver and notification delivery on two Macs still need testing. See the [verification notes](https://github.com/goodwiins/swe-factory-app/blob/v0.6.0/docs/agent-controls-verification.md).
 
 ## Install on an Apple silicon Mac
 
