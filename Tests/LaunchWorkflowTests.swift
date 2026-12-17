@@ -113,6 +113,8 @@ struct LaunchWorkflowTests {
         fleet.errors["laptop"] = "Offline"
         precondition(fleet.preferredLaunchTarget() == nil)
         precondition(fleet.alternateSetupReason(for: "laptop") != nil)
+        fleet.selection = "laptop/agent/removed"
+        precondition(fleet.preferredLaunchTarget() == nil)
         fleet.errors["laptop"] = nil
         precondition(fleet.launches.records.first?.launch.runtime == "claude")
         let a = LaunchDestination(local, project: "catalog", runtime: "codex")!
@@ -137,6 +139,8 @@ struct LaunchWorkflowTests {
         fleet.machines["laptop"] = laptop
         precondition(fleet.submit(b, current: b, displayed: task))
         precondition(!fleet.submit(b, current: b, displayed: task))
+        fleet.selectFirstIfNeeded(["laptop/agent/other"])
+        precondition(fleet.selection == nil)
         let first = fleet.launches.active(b.launch)!
         while !fleet.acting.isEmpty || !fleet.loading.isEmpty { await Task.yield() }
         precondition(requests == [["start", "codex", "payments", first.id, "Sample", "original", task]])
@@ -162,6 +166,14 @@ struct LaunchWorkflowTests {
         fleet.launches.setAside(second)
         precondition(fleet.launches.active(b.launch) == nil)
         precondition(LaunchStore(defaults: defaults).records.contains { $0.id == second.id })
+        let third = fleet.launches.begin(b)!
+        fleet.receiveLaunch(LaunchRequest(record: third, destination: b),
+                            reply: ["launchID": third.id, "outcome": "created", "confirmedLaunch": third.id],
+                            from: laptop)
+        fleet.selectFirstIfNeeded(["laptop/agent/other"])
+        precondition(fleet.selection == nil)
+        fleet.revealCreated(on: sample("laptop", "payments", name: third.name))
+        precondition(fleet.selection == "laptop/agent/w1:p1")
         fleet.launches.forget("laptop")
         precondition(fleet.launches.submitted.isEmpty && fleet.launches.checks.isEmpty)
         print("Launch target, intercepted submit, rejection, late reply and blocked recovery passed")

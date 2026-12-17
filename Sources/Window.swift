@@ -223,7 +223,7 @@ struct FactoryWindow: View {
         .task(id: items.map(\.id)) {
             let ids = items.map(\.id)
             guard !Task.isCancelled else { return }
-            if !ids.contains(fleet.selection ?? "") { fleet.selection = ids.first }
+            fleet.selectFirstIfNeeded(ids)
         }
     }
 

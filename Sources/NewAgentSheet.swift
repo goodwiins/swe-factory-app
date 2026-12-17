@@ -66,7 +66,7 @@ struct NewAgentSheet: View {
                     }
                 }.frame(height: records.count == 1 ? 158 : 192)
             }
-            Picker("Factory project", selection: Binding(get: { selected?.launch.project }, set: choose)) {
+            Picker("Factory project", selection: Binding(get: { selected?.launch.project }, set: { choose($0) })) {
                 Text("Choose a project").tag(nil as String?)
                 ForEach(projects, id: \.self) { Text($0).tag(Optional($0)) }
             }
