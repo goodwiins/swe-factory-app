@@ -749,6 +749,32 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("error", check())
         self.assertTrue(all(call[1] == "list" for call in self.calls))
 
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_blocked_lookup_is_inspection_only(self, hostname):
+        name = "desk-claude-" + NONCE
+        space = dict(workspace_id="w2", label=name)
+        self.spaces.append(space)
+        agent = dict(self.launched(name, "claude"), agent_status="blocked")
+        self.agents.append(agent)
+        def lookup():
+            reply = self.wire("recover", "claude", "demo", NONCE, "Sample")
+            self.assertNotIn("confirmedLaunch", reply)
+            return reply
+
+        match = lookup()
+        self.assertEqual(match["outcome"], "blocked")
+        self.assertEqual(match["proof"], probe.snapshot()["agents"][-1]["proof"])
+        self.assertIn("error", probe.start("claude", "demo", NONCE, checkout="sample"))
+        self.spaces.append(dict(space, workspace_id="w3"))
+        self.assertNotIn("pane", lookup())
+        self.spaces.pop()
+        self.agents.append(dict(agent, pane_id="w2:p2", terminal_id="term_456"))
+        self.assertNotIn("pane", lookup())
+        self.agents.pop()
+        agent.update(launch_pending=True)
+        self.assertNotIn("pane", lookup())
+        self.assertTrue(all(call[1] == "list" for call in self.calls))
+
     def test_no_duplicate_after_lost_start_reply(self):
         self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
         def lost(*args, **kwargs):

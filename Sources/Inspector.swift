@@ -182,7 +182,10 @@ struct Inspector: View {
                     .disabled(item.mac.recordError || !fleet.available.contains(item.mac.id))
                     if agent.focused { Text("Focused").font(.caption).foregroundStyle(.secondary) }
                 }
-                if item.isAgent && agent.controlReady == true {
+                if let reason = controlReason(agent) {
+                    Text(reason).font(.callout).foregroundStyle(.secondary)
+                }
+                if item.isAgent && agent.controlReady == true && agent.job == nil && agent.status != "blocked" {
                     HStack {
                         Button("Open Terminal", systemImage: "terminal") {
                             terminal = TerminalTarget(mac: item.mac, agent: agent)
@@ -218,9 +221,24 @@ struct Inspector: View {
         }
     }
 
+    private func controlReason(_ agent: Agent) -> String? {
+        if item.offline { return "Last reading only. Refresh this Mac to reconnect." }
+        if agent.job != nil { return "Factory manages this agent. Continue in the job’s owner session." }
+        if item.mac.recordError || agent.controlReady != true || !item.mac.supports("agentControls") {
+            return "Refresh to verify the terminal and Factory ownership before using controls."
+        }
+        if agent.status == "blocked" {
+            return "Input and attachment are disabled. Focus in Herdr selects the pane on \(item.mac.name) for inspection. It sends no input or approval."
+        }
+        if agent.launchPending == true || !["idle", "done", "working"].contains(agent.status) {
+            return "Waiting for Herdr to confirm that the agent has started. Refresh to check again."
+        }
+        if fleet.acting.contains(item.mac.id) { return "Waiting for the current action to finish." }
+        return nil
+    }
+
     private func canControl(_ agent: Agent) -> Bool {
-        !item.offline && !item.mac.recordError && fleet.available.contains(item.mac.id)
-            && agent.launchPending != true && ["idle", "done", "working"].contains(agent.status)
+        controlReason(agent) == nil && fleet.available.contains(item.mac.id)
     }
 
     private func controlButton(_ label: String, _ icon: String, _ kind: AgentOperation.Kind, _ agent: Agent) -> some View {
@@ -256,7 +274,7 @@ struct Inspector: View {
         if !job.hold.isEmpty {
             Label(job.hold, systemImage: "hand.raised.fill").foregroundStyle(.orange).textSelection(.enabled)
         }
-        if !item.isAgent && !job.finished {
+        if !job.finished && (!item.isAgent || job.phase == "escalated" || !job.hold.isEmpty) {
             JobActivity(item: item, job: job)
         }
         if let waits = job.dependencies, !waits.isEmpty {

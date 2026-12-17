@@ -2,6 +2,17 @@ import SwiftUI
 
 private typealias EvidenceState<Value> = SwiftUI.State<Value>
 
+extension Item {
+    var ownerGuidance: String {
+        if ownerConflict { return "The Macs disagree about the lease. Verify ownership in Factory before continuing." }
+        guard !offline, let job, job.live, job.lease != "stale",
+              let host = job.leaseHost, !host.isEmpty else {
+            return "Owner not verified. Check the job ID in Factory and continue in the owner session."
+        }
+        return "Lease reported on \(host). Use the job ID to continue in the Factory owner session."
+    }
+}
+
 struct JobActivity: View {
     @EnvironmentObject var fleet: Fleet
     let item: Item
@@ -18,9 +29,19 @@ struct JobActivity: View {
                 if item.attention {
                     Text(item.reasons.joined(separator: " · ")).foregroundStyle(.orange)
                 }
+                if job.phase == "escalated" || !job.hold.isEmpty {
+                    Text(item.ownerGuidance).foregroundStyle(.secondary)
+                    HStack {
+                        Text(job.id).font(.callout.monospaced()).textSelection(.enabled)
+                        Spacer()
+                        Button("Copy Job ID") {
+                            let board = NSPasteboard.general
+                            board.clearContents()
+                            board.setString(job.id, forType: .string)
+                        }
+                    }
+                }
                 if job.phase == "escalated" {
-                    Text("Review the escalation in the owner session on \(job.home.isEmpty ? item.mac.name : job.home).")
-                        .foregroundStyle(.secondary)
                     if let kind = job.escalation?.lowercased(), ["defect", "policy"].contains(kind),
                        !item.offline && item.mac.source != "offline" {
                         DecisionView(host: item.mac.id, job: job.id, kind: kind)

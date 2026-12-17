@@ -623,7 +623,7 @@ def start(kind, project, nonce, *, host=None, initial="", recover=False, checkou
         raise RuntimeError("Could not coordinate this launch. Check Herdr before retrying.") from None
 
 
-def launch_ready(agent, kind):
+def launch_ready(agent, kind, *, inspect_blocked=False):
     pane, terminal = agent.get("pane_id"), agent.get("terminal_id")
     state = agent.get("agent_status")
     # Herdr 0.9.1 omits false flags from its JSON.
@@ -631,7 +631,8 @@ def launch_ready(agent, kind):
             and isinstance(pane, str) and PANE.fullmatch(pane)
             and pane.split(":")[0] == agent.get("workspace_id")
             and isinstance(terminal, str) and TERMINAL.fullmatch(terminal)
-            and (state == "working" or (state in ("idle", "done") and agent.get("interactive_ready") is True)))
+            and (state == "working" or (inspect_blocked and state == "blocked")
+                 or (state in ("idle", "done") and agent.get("interactive_ready") is True)))
 
 
 def start_locked(kind, project, nonce, host, initial, recover, checkout):
@@ -643,13 +644,15 @@ def start_locked(kind, project, nonce, host, initial, recover, checkout):
     previous = [agent for agent in objects(agents) if agent.get("name") == name]
     workspaces = [space for space in objects(spaces) if space.get("label") == name]
     if previous or workspaces:
-        if (len(previous) == len(workspaces) == 1 and launch_ready(previous[0], kind)
+        if (len(previous) == len(workspaces) == 1 and launch_ready(previous[0], kind, inspect_blocked=recover)
                 and previous[0]["workspace_id"] == workspaces[0].get("workspace_id")):
             records, error = sessions()
             matches = [a for a in inventory(records, for_control=True)
                        if a["identity"] == agent_identity(previous[0]) and a["workspace"] == name
                        and a["controlReady"] and a["turn"] == agent_turn(previous[0])]
             if not error and len(matches) == 1:
+                if matches[0]["status"] == "blocked":
+                    return {"inspection": "blocked", "pane": matches[0]["id"], "proof": matches[0]["proof"]}
                 return {"confirmedLaunch": nonce, "pane": matches[0]["id"], "proof": matches[0]["proof"],
                         "message": name + " already running. No duplicate started. No task sent on retry."}
         return {"error": "Unconfirmed launch " + name + " still exists. Check the agent and workspace "
@@ -713,7 +716,9 @@ def input_action():
             return dict(outcome="rejected", launchID=nonce, error=str(error))
         except RuntimeError as error:
             return dict(outcome="uncertain", launchID=nonce, error=str(error))
-        if result.get("confirmedLaunch") != nonce:
+        if recover and result.get("inspection") == "blocked":
+            outcome = "blocked"
+        elif result.get("confirmedLaunch") != nonce:
             outcome = "uncertain"
         elif "taskUnconfirmed" in result:
             outcome = "taskUnconfirmed"

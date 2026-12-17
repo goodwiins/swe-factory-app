@@ -9,6 +9,7 @@ struct NewAgentSheet: View {
     @LaunchState private var runtime = "codex"
     @LaunchState private var selected: LaunchDestination?
     @LaunchState private var transfer: Transfer?
+    @FocusState private var taskFocused: Bool
 
     private struct Transfer: Identifiable {
         let id = UUID()
@@ -116,6 +117,9 @@ struct NewAgentSheet: View {
             if let destination, !fleet.launches.requireSelection.contains(destination),
                projects.count == 1 && selected == nil { choose(projects.first) }
         }
+        .onChange(of: reason) { _, problem in
+            if let problem { AccessibilityNotification.Announcement(problem).post() }
+        }
         .onChange(of: fleet.openedLaunch) { _, id in if id != nil { dismiss() } }
         .confirmationDialog("Move this draft?", isPresented: Binding(get: { transfer != nil },
             set: { if !$0 { transfer = nil } }), presenting: transfer) { move in
@@ -132,6 +136,7 @@ struct NewAgentSheet: View {
         TextField("Initial task (optional)", text: Binding(get: { fleet.launches.drafts[target] ?? "" },
             set: { fleet.launches.edit($0, at: target) }), axis: .vertical)
             .id(target).lineLimit(2...4).textFieldStyle(.roundedBorder)
+            .focused($taskFocused).onAppear { taskFocused = true }
         let count = fleet.launches.drafts[target]?.utf8.count ?? 0
         Text("\(count) of 8,192 bytes · Drafts stay in memory until you quit.")
             .font(.caption).foregroundStyle(.secondary)
@@ -188,6 +193,10 @@ private struct LaunchRecovery: View {
                     Button("Check Previous Launch") { fleet.checkLaunch(record) }.disabled(!ready)
                     if let ref = fleet.launches.checks[record.id], let mac, ref.eligible(in: mac, for: record) != nil {
                         Button("Open Existing Agent") { fleet.checkLaunch(record, opening: ref) }
+                            .disabled(!ready || fleet.loading.contains(target))
+                    }
+                    if let ref = fleet.launches.inspections[record.id], let mac, ref.blockedItem(in: mac, for: record) != nil {
+                        Button("Inspect Blocked Agent") { fleet.inspectBlocked(record, reference: ref) }
                             .disabled(!ready || fleet.loading.contains(target))
                     }
                     Spacer()

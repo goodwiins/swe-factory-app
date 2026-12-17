@@ -87,7 +87,27 @@ struct LaunchWorkflowTests {
         print("Follow-up disconnect, turn review, pane reuse, login, rejection, unknown and delivery passed")
     }
 
+    static func ownerHoldWithoutSession() {
+        let mac = sample("", "catalog")
+        var job = Job(id: "sample", title: "Review", issue: "", repo: "catalog", phase: "escalated",
+                      hold: "owner", home: "Home", lease: "remote", ci: "", pr: nil, round: nil,
+                      prURL: nil, issueURL: nil, record: nil, live: true, drift: nil, identity: nil, updatedAt: nil)
+        func item(_ job: Job) -> Item {
+            Item(mac: mac, job: job, agent: nil, isAgent: false, separateAlert: false, otherCopies: [])
+        }
+        precondition(item(job).ownerGuidance.contains("not verified"))
+        job.leaseHost = "Studio"
+        var reading = item(job)
+        precondition(reading.ownerGuidance.contains("Studio") && !reading.ownerGuidance.contains("Home"))
+        reading.offline = true
+        precondition(!reading.ownerGuidance.contains("Studio"))
+        reading.leaseReadings = [LeaseReading(mac: "a", state: "remote", owner: "Studio"),
+                                 LeaseReading(mac: "b", state: "remote", owner: "Laptop")]
+        precondition(reading.ownerGuidance.contains("disagree"))
+    }
+
     static func main() async throws {
+        ownerHoldWithoutSession()
         try await followUpDraftIdentity()
         let suite = "test.launch.workflow." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -163,6 +183,22 @@ struct LaunchWorkflowTests {
         fleet.receiveLaunch(LaunchRequest(record: second, opening: ref), reply: found, from: ready)
         precondition(fleet.launches.active(b.launch) == second && requests.count == 1)
         precondition(fleet.launches.submitted[second.id] == task)
+        let blocked = sample("laptop", "payments", state: "blocked", name: second.name)
+        fleet.receiveLaunch(LaunchRequest(record: second),
+                            reply: ["launchID": second.id, "outcome": "blocked", "pane": ref.pane, "proof": ref.proof],
+                            from: blocked)
+        precondition(fleet.launches.checks[second.id] == nil && fleet.launches.inspections[second.id] == ref)
+        let locked = TerminalTarget(mac: blocked, agent: blocked.agents[0])
+        precondition(!locked.isCurrent(on: blocked, offline: false, sameTurn: false))
+        precondition(!fleet.sendOperation(AgentOperation(target: locked, kind: .prompt), value: "No input"))
+        fleet.machines["laptop"]?.agents.append(blocked.agents[0])
+        fleet.inspectBlocked(second, reference: ref)
+        precondition(fleet.openedLaunch == nil)
+        fleet.machines["laptop"] = blocked
+        fleet.inspectBlocked(second, reference: ref)
+        precondition(fleet.openedLaunch == second.id && fleet.selection == "laptop/agent/w1:p1")
+        precondition(fleet.launches.active(b.launch) == second && requests.count == 1)
+        fleet.selection = nil
         fleet.launches.setAside(second)
         precondition(fleet.launches.active(b.launch) == nil)
         precondition(LaunchStore(defaults: defaults).records.contains { $0.id == second.id })

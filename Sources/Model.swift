@@ -248,7 +248,8 @@ struct Item: Identifiable {
             let linked = mac.jobs.first { $0.id == a.job }
             let represented = linked.map { !$0.finished && !hidden.contains($0.id) } ?? false
             return Item(mac: mac, job: linked, agent: a, isAgent: true,
-                        separateAlert: a.status == "blocked" && !represented, otherCopies: [])
+                        separateAlert: a.status == "blocked" && !represented, otherCopies: [],
+                        leaseReadings: readings[linked?.identity ?? ""] ?? [])
         }
         return jobs + agents
     }
