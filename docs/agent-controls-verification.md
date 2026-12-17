@@ -38,7 +38,9 @@ The target checks the host, workspace, pane, terminal, session, ownership and cu
 
 ## Remaining release checks
 
-Use disposable runtimes on both Macs. Keep the release pending until these checks have evidence.
+Use disposable runtimes on both Macs.
+
+Status: not run. Version 0.5.0 shipped before these checks had evidence. On 2026-12-16 the owner accepted that risk. The checks below have no recorded results. Run them before relying on these controls, and record the evidence here.
 
 1. Run 50 simultaneous-client trials with a second Herdr viewer, including changing turns and replacing the selected agent. Require zero misdirected input or unintended takeover.
 2. Exercise keyboard input and a 100 KiB paste through the macOS UI on each host. Verify the receiving bytes and that a blocked job never receives a management action.
