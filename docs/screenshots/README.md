@@ -126,6 +126,8 @@ A blocked pane can need input even when it has no Factory job. It stays visible 
 
 A unique blocked launch offers **Inspect Blocked Agent**. The launch stays unconfirmed and the inspector explains where to continue.
 
+[![A blocked launch stays unconfirmed with an Inspect Blocked Agent button](blocked-launch.png)](blocked-launch.png)
+
 [![A blocked agent with input and attachment disabled](blocked-inspector.png)](blocked-inspector.png)
 
 ### Focus in Herdr

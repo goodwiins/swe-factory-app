@@ -63,7 +63,7 @@ struct NewAgentSheet: View {
             if !records.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(records) { record in LaunchRecovery(record: record) }
+                        ForEach(records) { record in LaunchRecovery(record: record, close: { dismiss() }) }
                     }
                 }.frame(height: records.count == 1 ? 158 : 192)
             }
@@ -161,12 +161,13 @@ private struct LaunchRecovery: View {
     @EnvironmentObject private var fleet: Fleet
     @LaunchState private var confirm = false
     let record: LaunchRecord
+    let close: () -> Void
 
     var body: some View {
         let target = record.launch.target
         let mac = fleet.machines[target]
-        let ready = fleet.available.contains(target) && mac?.supports("agentControls") == true
-            && mac.map(record.belongs) == true
+        let problem = fleet.lookupProblem(record)
+        let ready = problem == nil
         GroupBox {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -176,8 +177,8 @@ private struct LaunchRecovery: View {
                     Text("\(fleet.label(target)) · \(record.launch.project) · \(record.launch.runtime)")
                 }
                 Text(record.name).font(.caption.monospaced()).textSelection(.enabled)
-                if let mac, !record.belongs(to: mac) {
-                    Text("Reconnect the original Mac and login to check this launch.")
+                if let problem {
+                    Text(problem).font(.callout).foregroundStyle(.secondary)
                 } else {
                     Text(fleet.launches.feedback[record.id] ?? (record.account == nil
                          ? "Earlier launch. Verify this Mac and login before checking."
@@ -196,8 +197,9 @@ private struct LaunchRecovery: View {
                             .disabled(!ready || fleet.loading.contains(target))
                     }
                     if let ref = fleet.launches.inspections[record.id], let mac, ref.blockedItem(in: mac, for: record) != nil {
-                        Button("Inspect Blocked Agent") { fleet.inspectBlocked(record, reference: ref) }
-                            .disabled(!ready || fleet.loading.contains(target))
+                        Button("Inspect Blocked Agent") {
+                            if fleet.inspectBlocked(record, reference: ref) { close() }
+                        }.disabled(!ready || fleet.loading.contains(target))
                     }
                     Spacer()
                     if !record.setAside {

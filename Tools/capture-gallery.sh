@@ -13,7 +13,7 @@ cp Info.plist "$app/Info.plist"
 cp .build/release/Factory "$app/MacOS/Factory"
 ditto .build/Sparkle/Sparkle.framework "$app/Frameworks/Sparkle.framework"
 codesign --force --sign - "$dir/SWE Factory Gallery.app"
-for shot in terminal new-agent empty-projects workspace-warning recovery routes agent-alerts follow-up blocked-inspector owner-hold; do
+for shot in terminal new-agent empty-projects workspace-warning recovery routes agent-alerts follow-up blocked-inspector blocked-launch owner-hold; do
     case "$shot" in
         terminal) args=(--terminal) ;;
         new-agent) args=(--launch-sheet) ;;
@@ -22,7 +22,7 @@ for shot in terminal new-agent empty-projects workspace-warning recovery routes 
         recovery) args=(--launch-sheet --recovery) ;;
         routes) args=(--routes) ;;
         agent-alerts) args=(--alerts) ;;
-        follow-up|blocked-inspector|owner-hold) args=("--$shot") ;;
+        follow-up|blocked-inspector|blocked-launch|owner-hold) args=("--$shot") ;;
     esac
     GALLERY_OUTPUT="$PWD/$dir/$shot.png" "$app/MacOS/Factory" "${args[@]}" &
     pid=$!

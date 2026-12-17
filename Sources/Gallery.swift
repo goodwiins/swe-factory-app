@@ -6,14 +6,22 @@ struct GalleryApp: App {
     @StateObject private var fleet = Fleet()
 
     private let remote = "macbook-pro.local"
-    private let agent = Agent(id: "w2:p1", name: "Index review", kind: "codex",
-                              status: CommandLine.arguments.contains("--blocked-inspector") ? "blocked" : "idle",
-                              workspace: "Search index", proof: String(repeating: "a", count: 64), job: nil,
-                              focused: false, controlReady: true, interactiveReady: true, sessionVerified: true)
+    private var agent: Agent {
+        let pending = CommandLine.arguments.contains("--blocked-launch")
+        let blocked = pending || CommandLine.arguments.contains("--blocked-inspector")
+        let name = "desk-codex-0123456789ab"
+        return Agent(id: "w2:p1", name: pending ? name : "Index review", kind: "codex",
+                     status: blocked ? "blocked" : "idle", workspace: pending ? name : "Search index",
+                     proof: String(repeating: "a", count: 64), job: nil, focused: false, controlReady: true,
+                     interactiveReady: !blocked, sessionVerified: true)
+    }
 
     init() {
         if CommandLine.arguments.contains("--recovery") {
             UserDefaults.standard.register(defaults: ["pending..claude.example": "0123456789ab"])
+        }
+        if CommandLine.arguments.contains("--blocked-launch") {
+            UserDefaults.standard.register(defaults: ["pending.\(remote).codex.example": "0123456789ab"])
         }
         let laptop = sample(remote)
         let alternate = try! AlternateRoute(primary: laptop, address: "macbook-vpn", peer: laptop.accountID)
@@ -26,6 +34,10 @@ struct GalleryApp: App {
         samples.select(.agents)
         samples.selection = remote + "/agent/" + agent.id
         samples.agentAlertsEnabled = true
+        if CommandLine.arguments.contains("--blocked-launch"), let record = samples.launches.records.first {
+            samples.receiveLaunch(LaunchRequest(record: record), reply: ["launchID": record.id,
+                "outcome": "blocked", "pane": agent.id, "proof": agent.proof], from: laptop)
+        }
         if CommandLine.arguments.contains("--follow-up") {
             let key = FollowUpKey(TerminalTarget(mac: laptop, agent: agent))!
             samples.followUps.edit("Check how the index handles duplicate entries.", for: key)
@@ -55,6 +67,8 @@ struct GalleryApp: App {
             Group {
                 if CommandLine.arguments.contains("--launch-sheet") {
                     NewAgentSheet(destination: "").fixedSize()
+                } else if CommandLine.arguments.contains("--blocked-launch") {
+                    NewAgentSheet(destination: remote).fixedSize()
                 } else if CommandLine.arguments.contains("--routes") {
                     AlternateConnection(id: remote).padding(20).frame(width: 460).fixedSize()
                 } else if CommandLine.arguments.contains("--follow-up") {

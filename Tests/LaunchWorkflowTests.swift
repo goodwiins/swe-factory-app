@@ -136,7 +136,12 @@ struct LaunchWorkflowTests {
         fleet.selection = "laptop/agent/removed"
         precondition(fleet.preferredLaunchTarget() == nil)
         fleet.errors["laptop"] = nil
-        precondition(fleet.launches.records.first?.launch.runtime == "claude")
+        let legacy = fleet.launches.records.first!
+        precondition(legacy.launch.runtime == "claude" && fleet.lookupProblem(legacy) == nil)
+        precondition(LaunchDestination(laptop, project: legacy.launch.project, runtime: "claude") == nil)
+        fleet.errors["laptop"] = "Disconnected"
+        precondition(fleet.lookupProblem(legacy)?.contains("Refresh") == true)
+        fleet.errors["laptop"] = nil
         let a = LaunchDestination(local, project: "catalog", runtime: "codex")!
         let b = LaunchDestination(laptop, project: "payments", runtime: "codex")!
         let c = LaunchDestination(laptop, project: "payments", runtime: "claude")!
@@ -192,11 +197,13 @@ struct LaunchWorkflowTests {
         precondition(!locked.isCurrent(on: blocked, offline: false, sameTurn: false))
         precondition(!fleet.sendOperation(AgentOperation(target: locked, kind: .prompt), value: "No input"))
         fleet.machines["laptop"]?.agents.append(blocked.agents[0])
-        fleet.inspectBlocked(second, reference: ref)
-        precondition(fleet.openedLaunch == nil)
+        precondition(!fleet.inspectBlocked(second, reference: ref))
         fleet.machines["laptop"] = blocked
-        fleet.inspectBlocked(second, reference: ref)
-        precondition(fleet.openedLaunch == second.id && fleet.selection == "laptop/agent/w1:p1")
+        for _ in 0..<2 {
+            fleet.selection = nil
+            precondition(fleet.inspectBlocked(second, reference: ref))
+            precondition(fleet.selection == "laptop/agent/w1:p1")
+        }
         precondition(fleet.launches.active(b.launch) == second && requests.count == 1)
         fleet.selection = nil
         fleet.launches.setAside(second)
