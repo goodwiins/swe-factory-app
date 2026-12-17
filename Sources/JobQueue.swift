@@ -30,7 +30,7 @@ func elapsed(_ seconds: Int) -> String {
 }
 
 enum AttentionReason: Equatable {
-    case decision(String?), blocked([String]), hold, failedChecks, staleLease, mismatch, agentBlocked
+    case decision(String?), blocked([String]), hold, failedChecks, staleLease, mismatch, agentBlocked, ownerConflict
 
     var label: String {
         switch self {
@@ -41,6 +41,7 @@ enum AttentionReason: Equatable {
         case .staleLease: "Stale lease"
         case .mismatch: "Agent mismatch"
         case .agentBlocked: "Agent blocked"
+        case .ownerConflict: "Owner differs between Macs"
         }
     }
 }
@@ -94,6 +95,7 @@ enum JobLane: String, CaseIterable {
 extension Item {
     var attentionReasons: [AttentionReason] {
         var values = job?.reasons ?? []
+        if ownerConflict { values.append(.ownerConflict) }
         if agent?.status == "blocked" { values.append(.agentBlocked) }
         return values
     }

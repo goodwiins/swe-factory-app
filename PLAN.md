@@ -36,10 +36,11 @@ The app and engine share a roadmap and retain separate repositories and releases
 | Milestone | Acceptance criteria |
 | --- | --- |
 | 0.5 | Complete the [agent controls checks](docs/agent-controls-verification.md) on disposable agents, including physical disconnects and simultaneous clients. |
-| 0.6 | Extend the reader capability checks to the engine API. Run contract fixtures for current and previous versions in both repositories and test a Mac with Herdr alone. |
+| 0.6 | Verify one Mac and account across preferred and alternate routes. Recover lost launches without replay, retain uncertain drafts in memory, check the selected checkout and input readiness, show lease disagreements and offer independent agent alerts. Verify a cable interruption while a terminal is open. |
+| Engine compatibility | Extend the reader capability checks to the engine API. Run contract fixtures for current and previous versions in both repositories and test a Mac with Herdr alone. |
 | Recovery | Exercise twenty upgrades with existing jobs and agents. Require preserved identities, no lost work and no replay. Specify behavior during Linear outages before enabling job creation. |
-| 0.7 | Introduce engine-authorized job creation and decisions. Repeated submissions with the same request ID must resolve to one job. Reject decisions without a valid lease and owner. |
-| 0.8 | Test explicit handoff across a network partition. Only one Mac may hold a valid lease. |
+| 0.7 | Introduce engine-authorized job creation and open the verified owner decision flow. Repeated submissions with the same request ID must resolve to one job. Reject decisions without a valid lease and owner. No approval through terminal input. |
+| 0.8 | Show source, destination and lease before explicit handoff. Require engine confirmation before showing the new owner. Test a network partition and a lost response. Only one Mac may hold a valid lease. |
 | 0.9 and 1.0 | Add multi-terminal navigation and templates after recovery and authorization checks pass. Verify upgrade compatibility and signed distribution before general release. |
 
 ## Hardware acceptance and follow-up

@@ -4,14 +4,55 @@ import Foundation
 struct MonitoringTests {
     static let now = Date(timeIntervalSince1970: 10_000)
 
-    static func main() {
+    @MainActor
+    static func main() async throws {
+        try await routes()
         retries()
         refreshAfterAction()
         controlTargets()
         activity()
         mirroredAlerts()
+        independentAlerts()
         triage()
         print("Per-Mac freshness, retries, activity, navigation, grouping and snoozes passed")
+    }
+
+    @MainActor
+    static func routes() async throws {
+        var cable = mac("cable")
+        cable.accountID = String(repeating: "a", count: 64)
+        var other = cable
+        other.accountID = String(repeating: "b", count: 64)
+        let backup = try AlternateRoute(primary: cable, address: "vpn", peer: cable.accountID)
+        precondition((try? AlternateRoute(primary: cable, address: "vpn", peer: other.accountID)) == nil)
+        precondition((try? AlternateRoute(primary: cable, address: "vpn", peer: nil)) == nil)
+        let persisted = try JSONDecoder().decode(AlternateRoute.self, from: JSONEncoder().encode(backup))
+        var tried = [String]()
+        let remote = try await AlternateRoute.poll("cable", alternate: persisted, expected: nil) { address in
+            tried.append(address)
+            if address == "cable" { throw Failure("Disconnected") }
+            return cable
+        }
+        precondition(remote.id == "cable" && remote.destination == "vpn" && tried == ["cable", "vpn"])
+        precondition(Item.combined([remote]).filter(\.isAgent).count == 1)
+        precondition(PendingLaunch(target: remote.id, runtime: "claude", project: "sample") ==
+                     PendingLaunch(target: cable.id, runtime: "claude", project: "sample"))
+        tried.removeAll()
+        let restored = try await AlternateRoute.poll("cable", alternate: backup, expected: cable.accountID) { address in
+            tried.append(address)
+            return cable
+        }
+        precondition(tried == ["cable"] && restored.destination == "cable")
+        let rejected = try? await AlternateRoute.poll("cable", alternate: backup, expected: nil) { _ in other }
+        precondition(rejected == nil)
+        let conflict = try? await AlternateRoute.poll("cable", alternate: persisted, expected: other.accountID) { _ in
+            preconditionFailure("Conflicting saved identities must never be used")
+        }
+        precondition(conflict == nil)
+        let disconnected = try? await AlternateRoute.poll("cable", alternate: persisted, expected: cable.accountID) { _ in
+            throw Failure("No route")
+        }
+        precondition(disconnected == nil)
     }
 
     static func controlTargets() {
@@ -31,6 +72,15 @@ struct MonitoringTests {
         precondition(current(true) && !current(false))
         mac.capabilities?.insert("terminalV1")
         precondition(current(true) && current(false))
+        mac.route = "vpn"
+        precondition(!current(true) && !current(false))
+        mac.route = nil
+        mac.accountID = "another-login"
+        precondition(!current(true) && !current(false))
+        mac.accountID = nil
+        mac.agents[0].interactiveReady = true
+        precondition(!current(true) && current(false))
+        mac.agents[0].interactiveReady = nil
         precondition(!target.isCurrent(on: mac, offline: true, sameTurn: false))
         mac.agents[0].changeSequence = 43
         precondition(!current(true) && current(false))
@@ -155,6 +205,40 @@ struct MonitoringTests {
         precondition(log.events.count == RecentActivity.limit)
         log.remove("mini")
         precondition(log.events.isEmpty)
+    }
+
+    static func independentAlerts() {
+        func reading(_ status: String, proof: String = "abc") -> Mac {
+            var snapshot = mac("cable")
+            snapshot.capabilities = ["agentControls"]
+            snapshot.probeVersion = 1
+            snapshot.agents = [Agent(id: "w2:p1", name: "private name", kind: "codex", status: status,
+                                     workspace: "private project", proof: proof, job: nil, focused: false,
+                                     controlReady: true, activityLabel: "private label")]
+            return snapshot
+        }
+        let running = reading("working")
+        for state in ["done", "blocked"] {
+            var result = reading(state)
+            result.route = "vpn"
+            let events = AgentAlert.changes(from: running, to: result)
+            precondition(events.count == 1 && events[0].blocked == (state == "blocked"))
+            let encoded = try! JSONEncoder().encode(events[0])
+            precondition(!String(decoding: encoded, as: UTF8.self).contains("private"))
+            precondition(events[0].resolve(in: result)?.agent?.id == "w2:p1")
+            precondition(events[0].resolve(in: reading(state, proof: "replaced")) == nil)
+            precondition(AgentAlert.changes(from: nil, to: result).isEmpty)
+            precondition(AgentAlert.changes(from: result, to: reading(state)).isEmpty)
+            precondition(AgentAlert.changes(from: reading("working", proof: "other"), to: result).isEmpty)
+            precondition(AgentAlert.changes(from: running, to: mac("cable", state)).isEmpty)
+            result.agents[0].controlReady = false
+            precondition(AgentAlert.changes(from: running, to: result).isEmpty)
+            precondition(events[0].resolve(in: result) == nil)
+            result = reading(state)
+            result.accountID = "different"
+            precondition(AgentAlert.changes(from: running, to: result).isEmpty)
+            precondition(events[0].resolve(in: result) == nil)
+        }
     }
 
     static func mirroredAlerts() {

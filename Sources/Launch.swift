@@ -41,7 +41,7 @@ struct LaunchRecord: Codable, Identifiable, Equatable {
 }
 
 enum LaunchOutcome: Equatable {
-    case rejected, uncertain, created, taskUnconfirmed, existing(AgentReference)
+    case rejected, uncertain, created, taskUnconfirmed, existing(AgentReference), blocked(AgentReference)
 
     init(_ reply: [String: String], expectedID: String, creating: Bool, hasTask: Bool) {
         self = .uncertain
@@ -55,6 +55,11 @@ enum LaunchOutcome: Equatable {
         if reply["outcome"] == "rejected", creating, reply["confirmedLaunch"] == nil,
            reply["pane"] == nil, reply["taskUnconfirmed"] == nil, reply["error"] != nil {
             self = .rejected
+            return
+        }
+        if !creating, reply["outcome"] == "blocked", reply["confirmedLaunch"] == nil, reply["error"] == nil,
+           let pane = reply["pane"], !pane.isEmpty, let proof = reply["proof"], !proof.isEmpty {
+            self = .blocked(AgentReference(pane: pane, proof: proof))
             return
         }
         guard reply["error"] == nil, reply["confirmedLaunch"] == expectedID else { return }
@@ -79,6 +84,7 @@ struct LaunchStore {
     private(set) var submitted: [String: String] = [:]
     var requireSelection = Set<String>()
     var checks: [String: AgentReference] = [:]
+    var inspections: [String: AgentReference] = [:]
     var feedback: [String: String] = [:]
 
     init(defaults: UserDefaults = .standard) {
@@ -138,6 +144,7 @@ struct LaunchStore {
         }
         submitted[record.id] = nil
         checks[record.id] = nil
+        inspections[record.id] = nil
         feedback[record.id] = nil
         save()
         if defaults.string(forKey: record.launch.legacyKey) == record.id {
@@ -150,12 +157,21 @@ struct LaunchStore {
         for record in records where record.launch.target == target {
             submitted[record.id] = nil
             checks[record.id] = nil
+            inspections[record.id] = nil
             feedback[record.id] = nil
         }
     }
 }
 
 extension AgentReference {
+    func blockedItem(in mac: Mac, for record: LaunchRecord) -> Item? {
+        guard record.belongs(to: mac), mac.agents.filter({ $0.name == record.name }).count == 1,
+              let item = resolve(in: mac), let agent = item.agent, agent.status == "blocked",
+              agent.name == record.name, agent.workspace == record.name, agent.kind == record.launch.runtime,
+              agent.launchPending != true else { return nil }
+        return item
+    }
+
     func eligible(in mac: Mac, for record: LaunchRecord) -> Item? {
         guard record.belongs(to: mac), let item = resolve(in: mac), let agent = item.agent,
               agent.name == record.name, agent.workspace == record.name, agent.kind == record.launch.runtime,

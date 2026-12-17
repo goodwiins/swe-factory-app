@@ -9,6 +9,7 @@ struct NewAgentSheet: View {
     @LaunchState private var runtime = "codex"
     @LaunchState private var selected: LaunchDestination?
     @LaunchState private var transfer: Transfer?
+    @FocusState private var taskFocused: Bool
 
     private struct Transfer: Identifiable {
         let id = UUID()
@@ -62,7 +63,7 @@ struct NewAgentSheet: View {
             if !records.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(records) { record in LaunchRecovery(record: record) }
+                        ForEach(records) { record in LaunchRecovery(record: record, close: { dismiss() }) }
                     }
                 }.frame(height: records.count == 1 ? 158 : 192)
             }
@@ -116,6 +117,9 @@ struct NewAgentSheet: View {
             if let destination, !fleet.launches.requireSelection.contains(destination),
                projects.count == 1 && selected == nil { choose(projects.first) }
         }
+        .onChange(of: reason) { _, problem in
+            if let problem { AccessibilityNotification.Announcement(problem).post() }
+        }
         .onChange(of: fleet.openedLaunch) { _, id in if id != nil { dismiss() } }
         .confirmationDialog("Move this draft?", isPresented: Binding(get: { transfer != nil },
             set: { if !$0 { transfer = nil } }), presenting: transfer) { move in
@@ -132,6 +136,7 @@ struct NewAgentSheet: View {
         TextField("Initial task (optional)", text: Binding(get: { fleet.launches.drafts[target] ?? "" },
             set: { fleet.launches.edit($0, at: target) }), axis: .vertical)
             .id(target).lineLimit(2...4).textFieldStyle(.roundedBorder)
+            .focused($taskFocused).onAppear { taskFocused = true }
         let count = fleet.launches.drafts[target]?.utf8.count ?? 0
         Text("\(count) of 8,192 bytes · Drafts stay in memory until you quit.")
             .font(.caption).foregroundStyle(.secondary)
@@ -156,12 +161,13 @@ private struct LaunchRecovery: View {
     @EnvironmentObject private var fleet: Fleet
     @LaunchState private var confirm = false
     let record: LaunchRecord
+    let close: () -> Void
 
     var body: some View {
         let target = record.launch.target
         let mac = fleet.machines[target]
-        let ready = fleet.available.contains(target) && mac?.supports("agentControls") == true
-            && mac.map(record.belongs) == true
+        let problem = fleet.lookupProblem(record)
+        let ready = problem == nil
         GroupBox {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -171,8 +177,8 @@ private struct LaunchRecovery: View {
                     Text("\(fleet.label(target)) · \(record.launch.project) · \(record.launch.runtime)")
                 }
                 Text(record.name).font(.caption.monospaced()).textSelection(.enabled)
-                if let mac, !record.belongs(to: mac) {
-                    Text("Reconnect the original Mac and login to check this launch.")
+                if let problem {
+                    Text(problem).font(.callout).foregroundStyle(.secondary)
                 } else {
                     Text(fleet.launches.feedback[record.id] ?? (record.account == nil
                          ? "Earlier launch. Verify this Mac and login before checking."
@@ -189,6 +195,11 @@ private struct LaunchRecovery: View {
                     if let ref = fleet.launches.checks[record.id], let mac, ref.eligible(in: mac, for: record) != nil {
                         Button("Open Existing Agent") { fleet.checkLaunch(record, opening: ref) }
                             .disabled(!ready || fleet.loading.contains(target))
+                    }
+                    if let ref = fleet.launches.inspections[record.id], let mac, ref.blockedItem(in: mac, for: record) != nil {
+                        Button("Inspect Blocked Agent") {
+                            if fleet.inspectBlocked(record, reference: ref) { close() }
+                        }.disabled(!ready || fleet.loading.contains(target))
                     }
                     Spacer()
                     if !record.setAside {

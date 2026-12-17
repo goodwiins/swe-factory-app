@@ -630,6 +630,14 @@ class ProbeTest(unittest.TestCase):
             probe.start("codex", "demo", NONCE)
         self.assertTrue(all(c[1] == "list" for c in self.calls))
 
+    def test_only_attested_session_can_restore_text(self):
+        raw = self.add_independent()
+        for session in (None, {}, {"value": " "}, {"value": 1}, {"value": "private-session"}):
+            raw["agent_session"] = session
+            row = probe.snapshot()["agents"][-1]
+            self.assertEqual(row["sessionVerified"], session == {"value": "private-session"})
+            self.assertNotIn("private-session", json.dumps(row))
+
     def test_registered_name_cannot_silently_move_to_another_checkout(self):
         self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
         key = probe.snapshot()["checkouts"]["demo"]
@@ -639,6 +647,24 @@ class ProbeTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "checkout changed"):
             probe.start("claude", "demo", NONCE, checkout=key)
         self.assertFalse(any(c[:2] == ("workspace", "create") for c in self.calls))
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_start_and_recovery_wire_format(self, hostname):
+        def send(args):
+            with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(args).encode()))):
+                return probe.main(["input"])
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        checkout = probe.snapshot()["checkouts"]["demo"]
+        selection = ["codex", "demo", NONCE, "Sample"]
+        self.assertIn("error", send(["recover"] + selection))
+        self.assertFalse(any(c[:2] == ("workspace", "create") for c in self.calls))
+        with self.assertRaises(RuntimeError):
+            send(["recover"] + selection + ["do not send"])
+        self.assertEqual(send(["start"] + selection + [checkout, ""])["confirmedLaunch"], NONCE)
+        self.agents.append(self.launched("desk-codex-" + NONCE))
+        self.assertEqual(send(["recover"] + selection)["pane"], "w2:p1")
+        self.assertEqual(sum(c[:2] == ("workspace", "create") for c in self.calls), 1)
+        self.assertFalse(any(c[:2] == ("agent", "prompt") for c in self.calls))
 
     def test_snapshot_only_lists_available_projects_on_this_mac(self):
         (self.root / "project").mkdir()
@@ -721,6 +747,32 @@ class ProbeTest(unittest.TestCase):
             self.assertEqual(result["proof"], probe.snapshot()["agents"][-1]["proof"])
         self.agents.append(dict(self.agents[-1]))
         self.assertIn("error", check())
+        self.assertTrue(all(call[1] == "list" for call in self.calls))
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_blocked_lookup_is_inspection_only(self, hostname):
+        name = "desk-claude-" + NONCE
+        space = dict(workspace_id="w2", label=name)
+        self.spaces.append(space)
+        agent = dict(self.launched(name, "claude"), agent_status="blocked")
+        self.agents.append(agent)
+        def lookup():
+            reply = self.wire("recover", "claude", "demo", NONCE, "Sample")
+            self.assertNotIn("confirmedLaunch", reply)
+            return reply
+
+        match = lookup()
+        self.assertEqual(match["outcome"], "blocked")
+        self.assertEqual(match["proof"], probe.snapshot()["agents"][-1]["proof"])
+        self.assertIn("error", probe.start("claude", "demo", NONCE, checkout="sample"))
+        self.spaces.append(dict(space, workspace_id="w3"))
+        self.assertNotIn("pane", lookup())
+        self.spaces.pop()
+        self.agents.append(dict(agent, pane_id="w2:p2", terminal_id="term_456"))
+        self.assertNotIn("pane", lookup())
+        self.agents.pop()
+        agent.update(launch_pending=True)
+        self.assertNotIn("pane", lookup())
         self.assertTrue(all(call[1] == "list" for call in self.calls))
 
     def test_no_duplicate_after_lost_start_reply(self):

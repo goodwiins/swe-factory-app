@@ -46,6 +46,8 @@ Factory installation adds jobs and job-to-agent matching.
 
 - **[New Agent](docs/screenshots/README.md#new-agent)** opens a separate Herdr workspace in a Factory project on the selected Mac. An optional initial task is sent only after Herdr confirms the new agent and the reader verifies its identity and state.
 - Select an independent agent in **All agents** or its Mac's agent list. **Send Task** requires an idle or finished agent ready for input. **Interrupt…** asks before sending Escape to a running turn. **Rename…** changes only the Herdr name.
+- Unsent follow-ups stay in memory for the same verified Mac, login and agent session. Reopen **Send Task** and choose **Review Draft** or **Discard**. A changed turn requires a fresh review. If Herdr cannot identify the session, follow-ups stay disabled. A lost reply keeps a separate, read-only copy under **Delivery unknown**. Check Herdr before sending again.
+- **Inspect Blocked Agent** opens the details of one matching blocked launch without clearing its ID. **Focus in Herdr** selects the pane on the destination Mac. For a Factory hold, use **Copy Job ID** and continue in the owner session.
 - **Open Terminal** explicitly attaches to the selected Herdr terminal over a live PTY, locally or through a saved SSH connection. **Detach and Close** leaves the agent running. A disconnected terminal never reconnects automatically. The app doesn't record the stream or send it to notifications; the agent and Herdr retain their own normal history.
 - Factory-managed, blocked, offline, and unverified agents cannot use these controls. If a turn changes or the Mac disconnects while a task or confirmation sheet is open, close the sheet and select the agent again. Sleep detaches the terminal. After an unconfirmed action, check Herdr before trying again. The app does not resend actions or approve jobs.
 
@@ -77,6 +79,14 @@ The first build downloads [Sparkle](https://sparkle-project.org/) and checks its
    system-wide free percentage from `memory_pressure -Q`. The percentage is
    the system's estimate, not a guarantee of available capacity. The
    interface name alone does not indicate the negotiated cable speed.
+4. For a second route, open that Mac’s **SSH connections**, enter the
+   alternate destination and choose **Verify & Add**. Use the cable as the
+   preferred connection and a private network alias as the alternate. Both
+   must reach the same Mac and login. The app checks a digest of the platform
+   UUID and user ID. It keeps one row, one set of agents and one launch
+   history for the pair. A failed primary poll tries the alternate. The next
+   poll starts with the preferred connection again. A route change detaches
+   an open terminal. Reopen it yourself after checking the destination.
 
 The app sends its reader over SSH stdin on each poll. It installs no service
 on the other Mac. Each destination needs `/usr/bin/python3` and the tools
@@ -142,6 +152,10 @@ activity. Select a card to return to its inspector.
   does not replay old alerts. When two Macs report the same decision for a
   verified shared job within 45 seconds, the app alerts once. Selecting an alert
   checks the job and any linked session against the reporting Mac's latest reading.
+- The **bell** in **All agents** independently enables alerts when an
+  independent agent needs input or finishes. Alerts start off. Opening an
+  alert refreshes the Mac and checks the original agent before showing its
+  inspector. The notification never focuses Herdr or attaches a terminal.
 
 ## Jobs and agents
 
@@ -155,6 +169,9 @@ activity. Select a card to return to its inspector.
   data, the app uses the newest known update. Conflicting live states,
   missing identity fields and ambiguous matches stay separate. **Other copies**
   lists Macs with another copy. Select a Mac to inspect its original reading.
+  A free lease at home and a remote reading elsewhere can describe the
+  same job. The inspector shows both readings. **Owner differs between Macs**
+  means the reported owner names disagree. Check Factory before acting.
 - **Needs you** highlights holds, escalations, blocked jobs and agents,
   failing checks, stale leases and unmatched session records. A blocked
   agent stays visible even when its job has finished on another Mac. An offline

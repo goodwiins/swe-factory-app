@@ -6,18 +6,43 @@ struct GalleryApp: App {
     @StateObject private var fleet = Fleet()
 
     private let remote = "macbook-pro.local"
-    private let agent = Agent(id: "w2:p1", name: "Index review", kind: "codex", status: "idle",
-                              workspace: "Search index", proof: String(repeating: "a", count: 64), job: nil,
-                              focused: false, controlReady: true, interactiveReady: true)
+    private var agent: Agent {
+        let pending = CommandLine.arguments.contains("--blocked-launch")
+        let blocked = pending || CommandLine.arguments.contains("--blocked-inspector")
+        let name = "desk-codex-0123456789ab"
+        return Agent(id: "w2:p1", name: pending ? name : "Index review", kind: "codex",
+                     status: blocked ? "blocked" : "idle", workspace: pending ? name : "Search index",
+                     proof: String(repeating: "a", count: 64), job: nil, focused: false, controlReady: true,
+                     interactiveReady: !blocked, sessionVerified: true)
+    }
 
     init() {
         if CommandLine.arguments.contains("--recovery") {
             UserDefaults.standard.register(defaults: ["pending..claude.example": "0123456789ab"])
         }
+        if CommandLine.arguments.contains("--blocked-launch") {
+            UserDefaults.standard.register(defaults: ["pending.\(remote).codex.example": "0123456789ab"])
+        }
         let laptop = sample(remote)
+        let alternate = try! AlternateRoute(primary: laptop, address: "macbook-vpn", peer: laptop.accountID)
+        UserDefaults.standard.register(defaults: ["Macs": [remote],
+            "AlternateRoutes": try! JSONEncoder().encode([remote: alternate])])
         let samples = Fleet()
         samples.targets = ["", remote]
         samples.machines = ["": sample(""), remote: laptop]
+        samples.scope = remote
+        samples.select(.agents)
+        samples.selection = remote + "/agent/" + agent.id
+        samples.agentAlertsEnabled = true
+        if CommandLine.arguments.contains("--blocked-launch"), let record = samples.launches.records.first {
+            samples.receiveLaunch(LaunchRequest(record: record), reply: ["launchID": record.id,
+                "outcome": "blocked", "pane": agent.id, "proof": agent.proof], from: laptop)
+        }
+        if CommandLine.arguments.contains("--follow-up") {
+            let key = FollowUpKey(TerminalTarget(mac: laptop, agent: agent))!
+            samples.followUps.edit("Check how the index handles duplicate entries.", for: key)
+        }
+        if CommandLine.arguments.contains("--routes") { samples.updated[remote] = Date() }
         _fleet = StateObject(wrappedValue: samples)
     }
 
@@ -34,7 +59,7 @@ struct GalleryApp: App {
             link: id.isEmpty ? "This Mac" : "Thunderbolt", source: "live", ram: 48 * 1024 * 1024 * 1024,
             free: 65, jobs: jobs, agents: id.isEmpty ? [] : [agent], projects: projects,
             herdrError: nil, recordError: false, probeVersion: 1, capabilities: ["agentControls", "terminalV1"],
-            checkouts: ["example": "afb12568", "search": "103464a8"], accountID: String(repeating: "a", count: 64))
+            checkouts: ["example": "afb12568", "search": "103464a8"], accountID: String(repeating: id.isEmpty ? "a" : "b", count: 64))
     }
 
     var body: some Scene {
@@ -42,6 +67,24 @@ struct GalleryApp: App {
             Group {
                 if CommandLine.arguments.contains("--launch-sheet") {
                     NewAgentSheet(destination: "").fixedSize()
+                } else if CommandLine.arguments.contains("--blocked-launch") {
+                    NewAgentSheet(destination: remote).fixedSize()
+                } else if CommandLine.arguments.contains("--routes") {
+                    AlternateConnection(id: remote).padding(20).frame(width: 460).fixedSize()
+                } else if CommandLine.arguments.contains("--follow-up") {
+                    AgentOperationSheet(operation: AgentOperation(
+                        target: TerminalTarget(mac: sample(remote), agent: agent), kind: .prompt)).fixedSize()
+                } else if CommandLine.arguments.contains("--blocked-inspector") {
+                    Inspector(item: Item.all(sample(remote))[0]).frame(width: 580, height: 385)
+                } else if CommandLine.arguments.contains("--owner-hold") {
+                    let job = Job(id: "2026-01-01-search", title: "Review search index", issue: "", repo: "example",
+                                  phase: "escalated", hold: "Policy review", home: "Sample-Studio", lease: "remote",
+                                  ci: "", pr: nil, round: nil, prURL: nil, issueURL: nil, record: nil, live: true,
+                                  drift: nil, identity: nil, updatedAt: nil, leaseHost: "Sample-Studio", escalation: "policy")
+                    let row = Item(mac: sample(remote), job: job, agent: nil, isAgent: false, separateAlert: false, otherCopies: [])
+                    JobActivity(item: row, job: job).padding(20).frame(width: 520).fixedSize()
+                } else if CommandLine.arguments.contains("--alerts") {
+                    FactoryWindow().frame(width: 1200, height: 720)
                 } else {
                     AgentTerminal(target: TerminalTarget(mac: sample(remote), agent: agent))
                         .frame(width: 820, height: 480)
@@ -55,7 +98,7 @@ struct GalleryApp: App {
                 try? await Task.sleep(for: .seconds(2))
                 guard let window = NSApp.windows.first(where: { $0.canBecomeMain }),
                       let view = window.contentView else { exit(1) }
-                if CommandLine.arguments.contains("--terminal") {
+                if CommandLine.arguments.contains("--terminal") || CommandLine.arguments.contains("--alerts") {
                     // Keep the gallery out of the Stage Manager shelf during capture.
                     window.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .canJoinAllApplications]
                     window.level = .floating

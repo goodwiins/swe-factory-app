@@ -39,10 +39,21 @@ extension Fleet {
         return true
     }
 
+    func lookupProblem(_ record: LaunchRecord) -> String? {
+        let id = record.launch.target
+        guard launches.records.contains(record), targets.contains(id) else {
+            return "Add the original Mac again to check this launch."
+        }
+        if acting.contains(id) { return "Waiting for Herdr…" }
+        guard let mac = machines[id], !offline.contains(id) else { return "Refresh the original Mac to reconnect." }
+        guard record.belongs(to: mac) else { return "Reconnect the original Mac and login to check this launch." }
+        guard mac.supports("agentControls") else { return "Refresh to verify Herdr and Factory ownership." }
+        return nil
+    }
+
     func checkLaunch(_ record: LaunchRecord, opening: AgentReference? = nil) {
         let launch = record.launch
-        guard launches.records.contains(record), available.contains(launch.target),
-              let mac = machines[launch.target], record.belongs(to: mac), mac.supports("agentControls") else { return }
+        guard lookupProblem(record) == nil, let mac = machines[launch.target] else { return }
         if let opening {
             guard !loading.contains(mac.id), launches.checks[record.id] == opening,
                   opening.eligible(in: mac, for: record) != nil else {
@@ -51,6 +62,7 @@ extension Fleet {
             }
         }
         launches.checks[record.id] = nil
+        launches.inspections[record.id] = nil
         launches.feedback[record.id] = "Checking the existing workspace…"
         perform(.recover(launch.runtime, launch.project, record.id, host: mac.host), on: mac.id,
                 launch: LaunchRequest(record: record, opening: opening))
@@ -90,12 +102,27 @@ extension Fleet {
             }
             launches.checks[id] = ref
             launches.feedback[id] = "Agent found. First task delivery unknown. No task sent on lookup."
+        case .blocked(let ref):
+            launches.checks[id] = nil
+            launches.inspections[id] = ref
+            launches.feedback[id] = "Blocked agent found. Inspect it in Herdr. This launch stays unconfirmed."
         case .taskUnconfirmed:
             launches.feedback[id] = "Agent started. First task delivery unknown. Check Herdr before sending again."
         case .uncertain:
             launches.feedback[id] = reply["error"] ?? "Launch unconfirmed. Check Herdr before retrying."
         }
         notice = (launches.feedback[id] ?? "") + " Open New Agent to review."
+    }
+
+    func inspectBlocked(_ record: LaunchRecord, reference: AgentReference) -> Bool {
+        let id = record.launch.target
+        guard lookupProblem(record) == nil, launches.inspections[record.id] == reference,
+              !loading.contains(id), let mac = machines[id],
+              let item = reference.blockedItem(in: mac, for: record) else { return false }
+        scope = id
+        select(.agents)
+        selection = item.id
+        return true
     }
 
     // A list refresh while a launch is in flight must not preselect a different

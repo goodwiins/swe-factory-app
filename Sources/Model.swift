@@ -41,6 +41,7 @@ struct Agent: Decodable, Identifiable {
     var changeSequence: UInt64?
     var launchPending: Bool?
     var interactiveReady: Bool?
+    var sessionVerified: Bool?
     var canPrompt: Bool {
         job == nil && controlReady == true && launchPending != true && interactiveReady == true
             && ["idle", "done"].contains(status)
@@ -120,6 +121,10 @@ enum SectionID: String, CaseIterable, Identifiable {
     var showsAgents: Bool { self == .agents || self == .blocked }
 }
 
+struct LeaseReading {
+    let mac, state, owner: String
+}
+
 struct Item: Identifiable {
     let mac: Mac
     let job: Job?
@@ -129,10 +134,14 @@ struct Item: Identifiable {
     let otherCopies: [String]
     var offline = false
     var otherWorkers: [String] = []
+    var leaseReadings: [LeaseReading] = []
+    var ownerConflict: Bool {
+        Set(leaseReadings.map(\.owner).filter { !$0.isEmpty }).count > 1
+    }
     var pinned = false
     var snoozedUntil: Date?
     var id: String { mac.id + (isAgent ? "/agent/" + (agent?.id ?? "") : "/job/" + (job?.id ?? "")) }
-    var attention: Bool { job?.needsHelp == true || agent?.status == "blocked" }
+    var attention: Bool { ownerConflict || job?.needsHelp == true || agent?.status == "blocked" }
     var heading: String { isAgent ? agent?.heading ?? "" : job?.heading ?? "" }
     var search: String {
         [mac.name, job?.title, job?.id, job?.repo, job?.issue, job?.phase,
@@ -187,6 +196,7 @@ struct Item: Identifiable {
         }
         var hidden: [String: Set<String>] = [:]
         var others: [String: [String]] = [:]
+        var readings: [String: [LeaseReading]] = [:]
         for (key, copies) in groups where copies.count > 1 {
             let repos = Set(copies.map { $0.job.repo }.filter { !$0.isEmpty })
             guard repos.count <= 1 else { continue }
@@ -200,8 +210,14 @@ struct Item: Identifiable {
                     best = copies
                 }
             }
+            if best.count > 1 && best.allSatisfy({ $0.job.live && !disconnected.contains($0.host) }) {
+                readings[key] = best.sorted { $0.host < $1.host }.map {
+                    LeaseReading(mac: $0.name, state: $0.job.lease, owner: $0.job.leaseHost ?? "")
+                }
+            }
+            let owners = Set(best.compactMap { $0.job.leaseHost }.filter { !$0.isEmpty })
             let complete = best.sorted { $0.host < $1.host }.first { candidate in
-                best.allSatisfy { other in
+                owners.count <= 1 && best.allSatisfy { other in
                     candidate.job.covers(other.job, bothOnline: !disconnected.contains(candidate.host)
                         && !disconnected.contains(other.host))
                 }
@@ -212,25 +228,28 @@ struct Item: Identifiable {
                 others[key, default: []].append(copy.name)
             }
         }
-        return macs.flatMap { rows(for: $0, excluding: hidden[$0.id] ?? [], others: others) }
+        return macs.flatMap { rows(for: $0, excluding: hidden[$0.id] ?? [], others: others, readings: readings) }
     }
 
     static func all(_ mac: Mac) -> [Item] {
         rows(for: mac, excluding: [], others: [:])
     }
 
-    private static func rows(for mac: Mac, excluding hidden: Set<String>, others: [String: [String]]) -> [Item] {
+    private static func rows(for mac: Mac, excluding hidden: Set<String>, others: [String: [String]],
+                             readings: [String: [LeaseReading]] = [:]) -> [Item] {
         let jobs = mac.jobs.compactMap { job -> Item? in
             guard !hidden.contains(job.id) else { return nil }
             return Item(mac: mac, job: job, agent: mac.agents.first { $0.job == job.id }, isAgent: false,
-                        separateAlert: false, otherCopies: others[job.identity ?? ""]?.sorted() ?? [])
+                        separateAlert: false, otherCopies: others[job.identity ?? ""]?.sorted() ?? [],
+                        leaseReadings: readings[job.identity ?? ""] ?? [])
         }
         let agents = mac.agents.map { a in
             // Keep focus proofs and blocked alerts on the Mac that owns the pane.
             let linked = mac.jobs.first { $0.id == a.job }
             let represented = linked.map { !$0.finished && !hidden.contains($0.id) } ?? false
             return Item(mac: mac, job: linked, agent: a, isAgent: true,
-                        separateAlert: a.status == "blocked" && !represented, otherCopies: [])
+                        separateAlert: a.status == "blocked" && !represented, otherCopies: [],
+                        leaseReadings: readings[linked?.identity ?? ""] ?? [])
         }
         return jobs + agents
     }

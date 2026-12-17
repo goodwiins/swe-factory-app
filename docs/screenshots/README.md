@@ -50,6 +50,12 @@ Expand a policy or defect escalation for its recorded explanation. Use the Facto
 
 [![Recorded policy question about document retention](decision.png)](decision.png)
 
+### Owner holds
+
+Check the reported lease and choose **Copy Job ID** to find the decision in the Factory owner session. An unavailable or conflicting owner stays unverified.
+
+[![Owner guidance and Copy Job ID for a policy review](owner-hold.png)](owner-hold.png)
+
 ### Job alerts
 
 The filled bell indicates that notifications are enabled. Alerts use the Mac name and issue ID when available.
@@ -118,6 +124,12 @@ A blocked pane can need input even when it has no Factory job. It stays visible 
 
 [![A blocked Claude Code pane without a linked Factory job](blocked.png)](blocked.png)
 
+A unique blocked launch offers **Inspect Blocked Agent**. The launch stays unconfirmed and the inspector explains where to continue.
+
+[![A blocked launch stays unconfirmed with an Inspect Blocked Agent button](blocked-launch.png)](blocked-launch.png)
+
+[![A blocked agent with input and attachment disabled](blocked-inspector.png)](blocked-inspector.png)
+
 ### Focus in Herdr
 
 Focus switches to the verified pane on its own Mac. The confirmation names the pane. To interact with the terminal, use Herdr on that Mac.
@@ -140,13 +152,25 @@ Open **New Agent** on the original Mac. **Check Previous Launch** looks up the s
 
 [![New Agent showing a previous Claude launch while Codex is selected](recovery.png)](recovery.png)
 
+### Independent agent alerts
+
+Use the bell in **All agents** to get alerts when an independent agent finishes or becomes blocked. Opening a notification checks the Mac, login and agent again before showing the inspector.
+
+[![Independent agent inspector with notifications enabled](agent-alerts.png)](agent-alerts.png)
+
+### Review a follow-up
+
+After a disconnect, reopen **Send Task** on the same session. Choose **Review Draft** to edit the unsent text. If delivery was uncertain, check Herdr before sending any more input.
+
+[![Review Draft and Discard for a verified session](follow-up.png)](follow-up.png)
+
 ## Embedded terminal
 
 **Open Terminal** is an explicit attachment to an independent agent on the selected Mac. The header names the SSH destination and pane; **Detach and Close** leaves the agent running.
 
 [![Embedded terminal showing a synthetic Codex review on a sample Mac](terminal.png)](terminal.png)
 
-Regenerate the New Agent, shared repository and terminal captures locally with `bash Tools/capture-gallery.sh` (requires screen recording permission). The gallery build has no live probe, Herdr target, notifications or updater.
+Run `bash Tools/capture-gallery.sh` to regenerate the launch, recovery, follow-up, owner hold, blocked agent, alert, connection and terminal images. The gallery uses sample data and captures only its own windows. The terminal and agent toolbar need macOS screen recording permission. It has no live probe, Herdr target, notifications or updater.
 
 ### Shared repository warning
 
@@ -161,6 +185,12 @@ When a recorded workspace no longer matches the current agent, the app shows the
 [![A review job with an unmatched recorded agent and no focus button](session-mismatch.png)](session-mismatch.png)
 
 ## Macs
+
+### Two routes to one Mac
+
+Add an alternate SSH destination on the existing Mac. The app shows which route is in use. A terminal needs a new attachment after switching.
+
+[![Verified primary and alternate SSH connections for one Mac](routes.png)](routes.png)
 
 ### This Mac
 

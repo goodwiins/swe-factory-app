@@ -66,6 +66,48 @@ struct PollSchedule {
     }
 }
 
+struct RouteIdentity: Decodable { let accountID: String? }
+
+struct AlternateRoute: Codable, Equatable {
+    let address, account: String
+
+    init(primary: Mac, address: String, peer: String?) throws {
+        guard !primary.id.isEmpty, Probe.valid(address), address != primary.id,
+              let account = primary.accountID, account.wholeMatch(of: /[a-f0-9]{64}/) != nil,
+              peer == account else {
+            throw Failure("Both connections must reach the same Mac and login.")
+        }
+        self.address = address
+        self.account = account
+    }
+
+    // Only snapshots may use a fallback. The selected route is pinned for every action.
+    @MainActor
+    static func poll(_ id: String, alternate: Self?, expected: String?,
+                     read: (String) async throws -> Mac) async throws -> Mac {
+        let routes = [id] + (alternate.map { [$0.address] } ?? [])
+        if let expected, let alternate, alternate.account != expected {
+            throw Failure("The saved alternate belongs to another Mac or login. Remove it and verify again.")
+        }
+        let account = expected ?? alternate?.account
+        var failures = [String]()
+        for route in routes {
+            do {
+                var mac = try await read(route)
+                guard account == nil || account == mac.accountID else {
+                    throw Failure("The Mac or login changed on \(route).")
+                }
+                mac.id = id
+                mac.route = route
+                return mac
+            } catch {
+                failures.append(error.localizedDescription)
+            }
+        }
+        throw Failure(failures.joined(separator: " "))
+    }
+}
+
 struct Workload: Equatable {
     let working, blocked: Int
 
@@ -89,7 +131,7 @@ extension Agent {
     func sameObservation(as previous: Agent) -> Bool {
         proof == previous.proof && id == previous.id && status == previous.status &&
         launchPending == previous.launchPending && changeSequence == previous.changeSequence &&
-        interactiveReady == previous.interactiveReady
+        interactiveReady == previous.interactiveReady && sessionVerified == previous.sessionVerified
     }
 }
 
@@ -118,6 +160,34 @@ struct RecentChange: Identifiable {
             case let .agent(pane, proof):
                 return item.isAgent && item.agent?.id == pane && item.agent?.proof == proof
             }
+        }
+    }
+}
+
+// Notification payloads carry no agent names, tasks, activity labels or terminal text.
+struct AgentAlert: Codable {
+    let target: AgentReference
+    let account: String?
+    let host: String
+    let blocked: Bool
+
+    func resolve(in mac: Mac) -> Item? {
+        guard mac.accountID == account, mac.host == host else { return nil }
+        return target.resolve(in: mac)
+    }
+
+    static func changes(from previous: Mac?, to current: Mac) -> [Self] {
+        guard let previous, previous.id == current.id, previous.host == current.host,
+              previous.accountID == current.accountID, previous.supports("agentControls"),
+              current.supports("agentControls") else { return [] }
+        return current.agents.compactMap { agent in
+            guard ["blocked", "done"].contains(agent.status), agent.controlReady == true,
+                  agent.launchPending != true, agent.job == nil,
+                  let old = previous.agents.first(where: { $0.id == agent.id && $0.proof == agent.proof }),
+                  old.job == nil, old.controlReady == true, old.launchPending != true,
+                  old.status != "unknown", old.status != agent.status else { return nil }
+            return Self(target: AgentReference(pane: agent.id, proof: agent.proof), account: current.accountID,
+                        host: current.host, blocked: agent.status == "blocked")
         }
     }
 }

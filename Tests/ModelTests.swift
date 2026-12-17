@@ -100,6 +100,24 @@ struct ModelTests {
         }
         let current = host("main", [job(1, "merged", live: true, repo: "demo")])
         let same = host("second", current.jobs)
+        let home = host("studio", [job(1, "review", live: true, lease: "free", home: "studio")])
+        let away = host("laptop", [job(1, "review", live: true, lease: "remote", home: "studio")])
+        for order in [[home, away], [away, home]] {
+            let grouped = Item.combined(order)
+            precondition(grouped.count == 1 && grouped[0].mac.id == "studio")
+            precondition(grouped[0].leaseReadings.map(\.state) == ["remote", "free"])
+            precondition(Item.combined(order, disconnected: ["studio"]).first?.mac.id == "laptop")
+        }
+        var owned = job(1, "review", live: true, lease: "other", home: "studio")
+        owned.leaseHost = "studio"
+        let firstOwner = host("studio", [owned])
+        owned.leaseHost = "laptop"
+        let secondOwner = host("laptop", [owned])
+        for order in [[firstOwner, secondOwner], [secondOwner, firstOwner]] {
+            let conflict = Item.combined(order)
+            precondition(conflict.count == 2 && conflict.allSatisfy { $0.ownerConflict && $0.belongs(to: .needs) })
+            precondition(Item.combined(order, disconnected: ["studio"]).allSatisfy { !$0.ownerConflict })
+        }
         for order in [[current, same], [same, current]] {
             precondition(Item.combined(order).map(\.mac.id) == ["main"])
         }
@@ -234,6 +252,11 @@ struct ModelTests {
         let remoteAttach = try Probe.attachment(on: "work-laptop", host: "Sample's Mac", pane: "wA:p1", proof: proof, script: probe)
         precondition(remoteAttach.executable == "/usr/bin/ssh" && remoteAttach.args.contains("-tt") && remoteAttach.args.contains("StrictHostKeyChecking=yes"))
         precondition(remoteAttach.args.suffix(4) == ["attach", "'Sample'\\''s Mac'", "wA:p1", proof])
+        let bound = try Probe.attachment(on: "vpn", host: "Sample", pane: "wA:p1", proof: proof,
+                                         script: probe, account: proof)
+        precondition(bound.args.suffix(6) == ["bound", proof, "attach", "'Sample'", "wA:p1", proof])
+        precondition((try? Probe.attachment(on: "vpn", host: "Sample", pane: "wA:p1", proof: proof,
+                                            script: probe, account: "bad")) == nil)
         precondition((try? Probe.attachment(on: "work-laptop", host: "Sample", pane: "wA:p1; exit", proof: proof, script: probe)) == nil)
         for job in ["A", "GOO-1234", "demo_1.2", String(repeating: "x", count: 121)] {
             _ = try Probe.run(.history(job), on: "", script: probe)
