@@ -12,13 +12,12 @@ private struct Snapshot: Encodable {
     struct Worker: Encodable {
         let mac, name, runtime, status: String
         let activity, job: String?
-        let attention: Bool
     }
     struct Ticket: Encodable {
         let mac, id, title, issue, repo, phase, lane, activity, ci: String
         let reasons, workers, checks, waits: [String]
         let pr: Int?
-        let round, prURL, issueURL: String?
+        let round, prURL, issueURL, decisionGuide, questionURL: String?
         let live: Bool
     }
     let demo: Bool
@@ -46,7 +45,7 @@ private struct Snapshot: Encodable {
             if row.isAgent, let a = row.agent {
                 agents.append(Worker(mac: row.mac.id, name: a.name.isEmpty ? a.kind : a.name,
                                      runtime: a.kind, status: a.status, activity: a.activityDetail,
-                                     job: a.job, attention: row.belongs(to: .needs)))
+                                     job: a.job))
             } else if row.belongs(to: .queue), let j = row.job,
                       j.id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]{0,120}/) != nil {
                 jobs.append(Ticket(mac: row.mac.id, id: j.id, title: j.heading, issue: j.issue,
@@ -55,7 +54,9 @@ private struct Snapshot: Encodable {
                                    checks: (j.checks ?? []).map { "\($0.label) · \($0.state)" },
                                    waits: (j.dependencies ?? []).map(\.job), pr: j.pr,
                                    round: j.roundLabel, prURL: j.prURL, issueURL: j.issueURL,
-                                   live: j.live && !row.offline))
+                                   decisionGuide: row.decision?.guidance,
+                                   questionURL: row.decision?.isReply == true ? j.questionURL?.absoluteString : nil,
+                                   live: j.live && row.mac.source == "live" && !row.offline))
             }
         }
     }

@@ -73,7 +73,7 @@ function Ticket({ job, host, workers, select }: { job: Job, host: Host, workers:
       {job.round && <span>{job.round}</span>}
       <Check ci={job.ci} />
       {job.reasons.length > 0 && job.reasons[0] !== 'CI failed' &&
-        <span className="amber">{job.reasons[0]}</span>}
+        <span className={job.lane === 'Needs you' ? 'amber' : 'slate'}>{job.reasons[0]}</span>}
       {job.live && !job.reasons.length && job.activity !== job.phase &&
         (job.lane === 'Unconfirmed' || job.lane === 'Waiting') && <span>{job.activity}</span>}
       {!job.live && <span className="slate">Cached</span>}
@@ -123,8 +123,11 @@ function Details({ job, host, agents, workers, close }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { dialog.current?.showModal() }, [])
+  const question = job.live && host.state === 'online' && job.lane === 'Needs you' && job.questionURL &&
+    /^https:\/\/linear\.app\/[A-Za-z0-9_-]+\/issue\/[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}#comment-fac70a11-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(job.questionURL) &&
+    job.questionURL.startsWith(job.issueURL + '#comment-') && job.issueURL?.endsWith('/issue/' + job.issue) ? job.questionURL : undefined
   const links = [
-    [job.issueURL, 'Linear', 'https://linear.app/'],
+    [job.questionURL ? undefined : job.issueURL, 'Linear', 'https://linear.app/'],
     [job.prURL, 'PR #' + job.pr, 'https://github.com/'],
   ]
   return <dialog ref={dialog} onClose={close} aria-labelledby="title">
@@ -137,7 +140,18 @@ function Details({ job, host, agents, workers, close }: {
     {job.live && !agents.length && !workers.length && !job.reasons.length && <p>{job.activity}</p>}
     {workers.length > 0 && <p className="blue">Working on {workers.join(', ')}</p>}
     <div className="tags"><span className="phase">{job.phase}</span>{job.round}<Check ci={job.ci} /></div>
-    {[...job.reasons, ...job.waits.map(id => 'Waiting on ' + id)].map((r, i) =>
+    {job.live && job.decisionGuide && <div className="decision">
+      <h3>{job.reasons[0]}</h3>
+      <p>{job.decisionGuide}</p>
+      {question && <>
+        <a href={question} target="_blank" rel="noreferrer">Open Factory question in Linear <ArrowUpRight size={15} /></a>
+        <details><summary>Answer in Claude Code</summary>
+          <p>Run <code>/swe-factory answers</code> on the job’s Mac in Claude Desktop’s Code tab or the interactive CLI. Answer in one place only.</p>
+          <p>Extra grants and waivers require your own terminal.</p>
+        </details>
+      </>}
+    </div>}
+    {[...job.reasons.slice(job.decisionGuide ? 1 : 0), ...job.waits.map(id => 'Waiting on ' + id)].map((r, i) =>
       <p key={i} className="amber">{r}</p>)}
     {agents.map((agent, i) => <Worker key={i} agent={agent} offline={host.state !== 'online'} />)}
     {job.checks.length > 0 && <h3>Checks</h3>}
@@ -159,16 +173,18 @@ function MonitorView({ data, live, refresh }: { data: Snapshot, live: boolean, r
   const hostOf = (id: string) => hosts.find(h => h.id === id)!
   const inScope = (id: string) => !mac || mac === id
   const match = (...fields: (string|undefined)[]) => fields.join(' ').toLowerCase().includes(query.trim().toLowerCase())
-  const jobs = data.jobs.map(job => live ? job : { ...job, lane: 'Unconfirmed' as const, live: false, workers: [] })
+  const jobs = data.jobs.map(job => live && hostOf(job.mac).state === 'online' ? job : {
+    ...job, lane: 'Unconfirmed' as const, live: false, workers: [],
+    reasons: job.decisionGuide ? job.reasons.slice(1) : job.reasons, decisionGuide: undefined,
+  })
   const workers = (job: Job) => job.workers.map(id => hostOf(id).name)
   const scoped = jobs.filter(j => inScope(j.mac) || (mac && j.workers.includes(mac)))
-  const needs = scoped.filter(j => j.reasons.length)
-  const pending = data.agents.filter(a => a.attention && inScope(a.mac))
+  const needs = scoped.filter(j => j.live && j.lane === 'Needs you')
   const prs = scoped.filter(j => j.pr)
   const list = (page === 'Needs you' ? needs : page === 'Pull requests' ? prs : scoped)
     .filter(j => match(j.title, j.issue, j.id, j.repo, j.phase, j.ci, j.pr?.toString(), ...j.reasons))
   const showMachines = page === 'Agents' || page === 'Macs'
-  const agents = (page === 'Needs you' ? pending : data.agents).filter(a =>
+  const agents = data.agents.filter(a =>
     inScope(a.mac) && match(a.name, a.job, a.runtime, a.status, a.activity, hostOf(a.mac).name))
   const machines = hosts.filter(h => inScope(h.id) && (agents.some(a => a.mac === h.id) ||
     (showMachines && match(h.name, h.chip))))
@@ -176,7 +192,7 @@ function MonitorView({ data, live, refresh }: { data: Snapshot, live: boolean, r
   useEffect(() => {
     if (selected && !detail) setSelected('')
   }, [selected, detail])
-  const counts = [scoped.length, needs.length + pending.length, prs.length,
+  const counts = [scoped.length, needs.length, prs.length,
     data.agents.filter(a => inScope(a.mac)).length, hosts.filter(h => inScope(h.id)).length]
   const useBoard = board && page === 'Active jobs'
   const streaming = live && hosts.some(h => h.state === 'online')
@@ -246,14 +262,14 @@ function MonitorView({ data, live, refresh }: { data: Snapshot, live: boolean, r
           </section>
         })}
       </div>}
-      {(showMachines || page === 'Needs you') && <div className="machines">
+      {showMachines && <div className="machines">
         {machines.map(host => <Machine key={host.id} host={host} memory={page === 'Macs'}
           agents={agents.filter(a => a.mac === host.id)} />)}
       </div>}
-      {(showMachines ? !machines.length : !list.length && (page !== 'Needs you' || !machines.length)) &&
+      {(showMachines ? !machines.length : !list.length) &&
         <div className="empty"><Inbox size={32} /><h2>
           {query ? 'No matches' : hosts.some(h => h.state === 'connecting') ? 'Checking Macs…' :
-            page === 'Needs you' ? 'No alerts reported' : 'No ' + page.toLowerCase()}
+            page === 'Needs you' ? (live && !disconnected.length ? 'No decisions pending' : 'Waiting for live readings') : 'No ' + page.toLowerCase()}
         </h2>{(query || mac) && <button onClick={() => { setQuery(''); setMac('') }}>Clear filters</button>}</div>}
       {detail && <Details job={detail} host={hostOf(detail.mac)} workers={workers(detail)} close={() => setSelected('')}
         agents={data.agents.filter(a => a.job === detail.id && a.mac === detail.mac)} />}

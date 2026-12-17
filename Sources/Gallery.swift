@@ -6,6 +6,10 @@ struct GalleryApp: App {
     @StateObject private var fleet = Fleet()
 
     private let remote = "macbook-pro.local"
+    private var jobWindow: Bool {
+        ["--needs-you", "--snoozed", "--board", "--job-alerts"].contains(where: CommandLine.arguments.contains)
+    }
+    private var fullWindow: Bool { jobWindow || CommandLine.arguments.contains("--alerts") }
     private var agent: Agent {
         let pending = CommandLine.arguments.contains("--blocked-launch")
         let blocked = pending || CommandLine.arguments.contains("--blocked-inspector")
@@ -42,8 +46,33 @@ struct GalleryApp: App {
             let key = FollowUpKey(TerminalTarget(mac: laptop, agent: agent))!
             samples.followUps.edit("Check how the index handles duplicate entries.", for: key)
         }
+        if jobWindow {
+            // Use the same synthetic jobs as the phone and tablet gallery.
+            let data = try! Data(contentsOf: Bundle.main.url(forResource: "jobs", withExtension: "json")!)
+            var macs = try! JSONDecoder().decode([Mac].self, from: data)
+            macs[1].id = remote
+            samples.machines = ["": macs[0], remote: macs[1]]
+            samples.updated = ["": Date(), remote: Date()]
+            samples.scope = nil
+            let board = CommandLine.arguments.contains("--board")
+            samples.select(board || CommandLine.arguments.contains("--job-alerts") ? .queue : .needs)
+            samples.board = board
+            samples.alertsEnabled = true
+            let pending = samples.items.first { $0.attention }!
+            samples.selection = pending.id
+            if CommandLine.arguments.contains("--snoozed") { samples.snooze(pending, minutes: 60) }
+        }
         if CommandLine.arguments.contains("--routes") { samples.updated[remote] = Date() }
         _fleet = StateObject(wrappedValue: samples)
+    }
+
+    private func decisionJob(recorded: Bool = false) -> Job {
+        let route = OwnerDecision(state: recorded ? "recorded" : "reply", key: String(repeating: "a", count: 64),
+                                  thread: recorded ? nil : "fac70a11-8c65-483a-8ad6-c0863f0aa15c")
+        return Job(id: "2026-12-17-imports", title: "Choose how to handle duplicate imports",
+                   issue: "DEV-425", repo: "search", phase: "escalated", hold: "", home: "Sample-MacBook-Pro",
+                   lease: "", ci: "", pr: nil, round: 2, prURL: nil, issueURL: "https://linear.app/demo/issue/DEV-425",
+                   record: nil, live: true, drift: nil, identity: nil, updatedAt: nil, escalation: "POLICY", ownerDecision: route)
     }
 
     private func sample(_ id: String) -> Mac {
@@ -76,15 +105,19 @@ struct GalleryApp: App {
                         target: TerminalTarget(mac: sample(remote), agent: agent), kind: .prompt)).fixedSize()
                 } else if CommandLine.arguments.contains("--blocked-inspector") {
                     Inspector(item: Item.all(sample(remote))[0]).frame(width: 580, height: 385)
+                } else if CommandLine.arguments.contains("--decision") || CommandLine.arguments.contains("--answer-recorded") {
+                    let job = decisionJob(recorded: CommandLine.arguments.contains("--answer-recorded"))
+                    let row = Item(mac: sample(remote), job: job, agent: nil, isAgent: false, otherCopies: [])
+                    JobActivity(item: row, job: job).padding(20).frame(width: 492).fixedSize(horizontal: false, vertical: true)
                 } else if CommandLine.arguments.contains("--owner-hold") {
                     let job = Job(id: "2026-01-01-search", title: "Review search index", issue: "", repo: "example",
                                   phase: "escalated", hold: "Policy review", home: "Sample-Studio", lease: "remote",
                                   ci: "", pr: nil, round: nil, prURL: nil, issueURL: nil, record: nil, live: true,
                                   drift: nil, identity: nil, updatedAt: nil, leaseHost: "Sample-Studio", escalation: "policy")
-                    let row = Item(mac: sample(remote), job: job, agent: nil, isAgent: false, separateAlert: false, otherCopies: [])
-                    JobActivity(item: row, job: job).padding(20).frame(width: 520).fixedSize()
-                } else if CommandLine.arguments.contains("--alerts") {
-                    FactoryWindow().frame(width: 1200, height: 720)
+                    let row = Item(mac: sample(remote), job: job, agent: nil, isAgent: false, otherCopies: [])
+                    JobActivity(item: row, job: job).padding(20).frame(width: 492).fixedSize(horizontal: false, vertical: true)
+                } else if fullWindow {
+                    FactoryWindow().frame(minWidth: 990, minHeight: 590)
                 } else {
                     AgentTerminal(target: TerminalTarget(mac: sample(remote), agent: agent))
                         .frame(width: 820, height: 480)
@@ -92,13 +125,17 @@ struct GalleryApp: App {
             }
             .allowsHitTesting(false)
             .environmentObject(fleet)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background { if !fullWindow { Color(nsColor: .windowBackgroundColor) } }
             .task {
                 guard let output = ProcessInfo.processInfo.environment["GALLERY_OUTPUT"] else { return }
                 try? await Task.sleep(for: .seconds(2))
                 guard let window = NSApp.windows.first(where: { $0.canBecomeMain }),
                       let view = window.contentView else { exit(1) }
-                if CommandLine.arguments.contains("--terminal") || CommandLine.arguments.contains("--alerts") {
+                if fullWindow || CommandLine.arguments.contains("--terminal") {
+                    if fullWindow {
+                        window.styleMask.remove(.fullSizeContentView)
+                        window.setContentSize(NSSize(width: 1290, height: 730))
+                    }
                     // Keep the gallery out of the Stage Manager shelf during capture.
                     window.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .canJoinAllApplications]
                     window.level = .floating
@@ -135,7 +172,7 @@ struct GalleryApp: App {
                 exit(0)
             }
         }
-        .windowResizability(.contentSize)
+        .windowResizability(fullWindow ? .contentMinSize : .contentSize)
     }
 }
 #endif

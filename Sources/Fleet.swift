@@ -55,12 +55,16 @@ final class Fleet: NSObject, ObservableObject {
     var visible: [Mac] {
         targets.filter { scope == nil || scope == $0 }.compactMap { machines[$0] }
     }
+
+    func reconciledItems(on host: String? = nil) -> [Item] {
+        Item.combined(targets.compactMap { machines[$0] }, disconnected: offline, scope: host)
+    }
     // Share one reconciled snapshot across badges, list, search and inspector.
     private func rebuild() {
         let previous = items.first { $0.id == selection }
         let now = Date()
         lastOffline = offline
-        items = Item.combined(visible, disconnected: lastOffline).map { row in
+        items = reconciledItems(on: scope).map { row in
             var item = row
             item.pinned = row.job?.finished == false && marks.pinned(row)
             item.snoozedUntil = marks.until(row, now: now)
@@ -146,8 +150,7 @@ final class Fleet: NSObject, ObservableObject {
     }
 
     func reveal(_ id: String, on host: String, verifying target: JobReference? = nil) {
-        guard let mac = machines[host], mac.id == host,
-              let item = Item.all(mac).first(where: { !$0.isAgent && $0.job?.id == id }),
+        guard let item = reconciledItems(on: host).first(where: { !$0.isAgent && $0.job?.id == id }),
               target == nil || (!offline.contains(host) && target?.matches(item) == true) else {
             notice = "This job is unavailable on \(label(host)). Refresh the Mac and try again."
             return
@@ -298,13 +301,8 @@ final class Fleet: NSObject, ObservableObject {
                             recent.connection(target, online: true, now: received)
                         }
                     }
-                    let alerts = recent.observe(previous: previous, current: mac, now: received)
+                    recent.observe(previous: previous, current: mac, now: received)
                     marks.reconcile(mac, now: received)
-                    if alertsEnabled {
-                        for event in alerts {
-                            notify(event, on: mac)
-                        }
-                    }
                     if agentAlertsEnabled {
                         for event in AgentAlert.changes(from: previous, to: mac) {
                             notify(event, on: mac)
@@ -313,6 +311,13 @@ final class Fleet: NSObject, ObservableObject {
                     machines[target] = mac
                     updated[target] = received
                     errors[target] = nil
+                    if recent.hasPendingDecisions {
+                        let rows = reconciledItems()
+                        let alerts = recent.confirmedDecisions(in: rows, enabled: alertsEnabled)
+                        for (event, row) in alerts where marks.until(row, now: received) == nil {
+                            notify(event, on: row.mac)
+                        }
+                    }
                     revealCreated(on: mac)
                 } catch {
                     guard schedule.finish(target, ticket: read, success: false, now: Date()) else { return }

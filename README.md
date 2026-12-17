@@ -47,7 +47,7 @@ Factory installation adds jobs and job-to-agent matching.
 - **[New Agent](docs/screenshots/README.md#new-agent)** opens a separate Herdr workspace in a Factory project on the selected Mac. An optional initial task is sent only after Herdr confirms the new agent and the reader verifies its identity and state.
 - Select an independent agent in **All agents** or its Mac's agent list. **Send Task** requires an idle or finished agent ready for input. **Interrupt…** asks before sending Escape to a running turn. **Rename…** changes only the Herdr name.
 - Unsent follow-ups stay in memory for the same verified Mac, login and agent session. Reopen **Send Task** and choose **Review Draft** or **Discard**. A changed turn requires a fresh review. If Herdr cannot identify the session, follow-ups stay disabled. A lost reply keeps a separate, read-only copy under **Delivery unknown**. Check Herdr before sending again.
-- **Inspect Blocked Agent** opens the details of one matching blocked launch without clearing its ID. **Focus in Herdr** selects the pane on the destination Mac. For a Factory hold, use **Copy Job ID** and continue in the owner session.
+- **Inspect Blocked Agent** opens the details of one matching blocked launch without clearing its ID. **Focus in Herdr** selects the pane on the destination Mac. Factory holds stay visible in **Active jobs**.
 - **Open Terminal** explicitly attaches to the selected Herdr terminal over a live PTY, locally or through a saved SSH connection. **Detach and Close** leaves the agent running. A disconnected terminal never reconnects automatically. The app doesn't record the stream or send it to notifications; the agent and Herdr retain their own normal history.
 - Factory-managed, blocked, offline, and unverified agents cannot use these controls. If a turn changes or the Mac disconnects while a task or confirmation sheet is open, close the sheet and select the agent again. Sleep detaches the terminal. After an unconfirmed action, check Herdr before trying again. The app does not resend actions or approve jobs.
 
@@ -64,6 +64,16 @@ open ".build/SWE Factory.app"
 The first build downloads [Sparkle](https://sparkle-project.org/) and checks its pinned SHA-256 digest. The resulting bundle is ad hoc signed and can be copied to
 `~/Applications`. It runs the included Python reader with the system
 `/usr/bin/python3`. A full Xcode installation is unnecessary.
+
+Use `./test.sh` for the app suite. To check the one-reply contract against
+a trusted engine checkout that supports it, run the following with the
+repositories side by side. The checks use synthetic jobs, a local dashboard
+and a fake Linear store.
+
+```sh
+/usr/bin/python3 -ISB Tests/dashboard_check.py ../swe-factory
+/usr/bin/python3 -ISB Tests/one_reply_check.py ../swe-factory
+```
 
 ## Connect a Mac
 
@@ -110,10 +120,11 @@ up to two minutes. Wake, network recovery and manual refresh bypass the wait.
   repository. Choose **Pin** in the inspector or the row menu to keep a job
   at the top. A shared job can keep its selection across Macs when exactly
   one copy matches its full identity and repository.
-- **Snooze** moves a current alert to **Snoozed** for 15 minutes, one hour
-  or four hours. A change in the underlying alert or a break in polling ends
-  the snooze. Use **Unsnooze** to bring it back earlier. Pins, snoozes and
-  recent activity stay in memory and disappear on quit. They leave Factory
+- **Snooze** moves a current decision to **Snoozed** for 15 minutes, one hour
+  or four hours. A new question or a break in polling ends the snooze. Ordinary
+  agent and CI updates leave it in place. Choose **Unsnooze** to bring it back
+  earlier. Pins, snoozes and recent activity stay in memory and disappear on
+  quit. They leave Factory
   decisions, leases and Herdr state unchanged.
 - Use **⌥⌘]** and **⌥⌘[** to step through current unsnoozed items in
   **Needs you**. Search accepts words in any order, such as `mini claude #87`.
@@ -122,14 +133,38 @@ up to two minutes. Wake, network recovery and manual refresh bypass the wait.
   activity label comes from Herdr metadata. The reader does not request
   terminal contents.
 
+## Answer a decision once
+
+**Needs you** lists live decisions that require you. With a one-reply Factory
+runtime, a policy or defect decision can appear on an escalated job or an open
+draft PR. Choose **Open Factory question in Linear**, then **Reply** directly
+under that question. Write your answer in plain language. A separate comment
+on the issue stays part of the discussion.
+
+You can also run `/swe-factory answers` on the job’s Mac in Claude Desktop’s
+**Code** tab or the interactive Claude Code CLI. Answer the verified question
+in one place. Factory confirms the decision in the thread and clears the label
+after the job moves. A recorded answer leaves **Needs you** while Factory
+processes it. An explicit follow-up can bring it back.
+
+Sensitive or unclassified decisions, extra grants, waivers and an interrupted
+owner resolution require the owner’s terminal on the job’s Mac. The app never
+posts answers, changes labels or grants permissions.
+
+The app checks for the runtime’s confirmation of the exact question before
+offering a Linear link. A missing receipt, a stale reading or conflicting
+Macs can leave the job in **Active jobs** without a reply button. On an
+older runtime, use the job’s existing Factory instructions until it supports
+one-reply questions. [See the decision screens](docs/screenshots/README.md#answer-a-decision-once).
+
 ## Active jobs
 
 **Open** counts unfinished Factory jobs on the selected Macs. **Working** counts
 open jobs with a linked Herdr agent reporting work on a reachable Mac. Select
 the working count to narrow the list. Idle, done and blocked agents are waiting.
-A missing link leaves activity unknown. The board groups each job once, giving
-confirmed work priority, then offline readings, attention, waiting and unknown
-activity. Select a card to return to its inspector.
+A missing link leaves activity unknown. The board groups each job once. An
+unsnoozed decision takes priority over agent activity. Select a card to return
+to its inspector.
 
 - Filter by agent activity, repository, phase and PR checks. Sort by attention,
   job age or the last recorded update. Counts above the filters cover the selected
@@ -138,20 +173,18 @@ activity. Select a card to return to its inspector.
   immediately. Expand **PR checks** for the remaining checks. Expand **Review
   history** to fetch verdicts and verification from that Mac over the existing
   connection. Refresh reviews separately when needed.
-- For defect and policy escalations, expand **Recorded decision** to read the
-  human-facing section of the local decision file. The local file may be older
-  than the live phase. Sensitive decisions stay in the owner session. No action
-  in the board approves, retries or moves a job.
+- For a confirmed defect or policy decision, expand **View question** to read
+  the section addressed to you. The app checks that the job, revision, round
+  and question still match. The board cannot approve, retry or move a job.
 - A failed refresh or a reading at least 45 seconds old marks the Mac offline.
   Its last snapshot remains visible, agent actions turn off and its workers stop
   contributing to live counts. Herdr status duration starts when the app observes
   that state and resets after a gap. Job change times come from the local record.
-- Select the **bell** to opt in to macOS notifications for linked agents finishing
-  or needing input, new escalations and changed holds. Leave the window open.
-  The app compares consecutive readings, so opening the app or reconnecting a Mac
-  does not replay old alerts. When two Macs report the same decision for a
-  verified shared job within 45 seconds, the app alerts once. Selecting an alert
-  checks the job and any linked session against the reporting Mac's latest reading.
+- Select the **bell** in **Active jobs** or **Needs you** to opt in to new
+  decision notifications. Leave the window open. The app compares consecutive
+  live readings and skips old alerts on startup or reconnect. Two Macs
+  reporting the same question for a verified shared job produce one alert.
+  Selecting it checks that the same decision is still pending.
 - The **bell** in **All agents** independently enables alerts when an
   independent agent needs input or finishes. Alerts start off. Opening an
   alert refreshes the Mac and checks the original agent before showing its
@@ -172,8 +205,8 @@ activity. Select a card to return to its inspector.
   A free lease at home and a remote reading elsewhere can describe the
   same job. The inspector shows both readings. **Owner differs between Macs**
   means the reported owner names disagree. Check Factory before acting.
-- **Needs you** highlights holds, escalations, blocked jobs and agents,
-  failing checks, stale leases and unmatched session records. A blocked
+- **Active jobs** shows holds, blocked jobs, failing checks, stale leases
+  and unmatched session records. **Blocked** lists blocked agents. A blocked
   agent stays visible even when its job has finished on another Mac. An offline
   Herdr daemon does not establish that a workspace has gone away.
 - **All agents** includes unnamed Herdr panes. The app looks for the Herdr

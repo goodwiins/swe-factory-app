@@ -16,7 +16,7 @@ Choose **All Macs** to see work across machines. Each row names its Mac. Select 
 
 ### Kanban board
 
-Choose the board icon to group work across Macs. Select a card to see the job details.
+Choose the board icon to group work across Macs. A decision appears in **Needs you**. A failed check stays with its job in **Waiting**. Select a card to see the job details.
 
 [![Working agents, attention reasons, waiting and unconfirmed jobs](board.png)](board.png)
 
@@ -34,9 +34,9 @@ Group the list by Mac, repository or priority. A pinned job stays above the grou
 
 ### Snooze an alert
 
-Snoozing moves DEV-214 below the two items that still need attention. Choose **Unsnooze** to bring it back. Use **⌥⌘]** and **⌥⌘[** to step through the current items. Pins and snoozes clear when you quit.
+Snoozing the decision on DEV-425 clears its badge while keeping the question in **Snoozed**. Choose **Unsnooze** to bring it back. Use **⌥⌘]** and **⌥⌘[** to step through current decisions. Pins and snoozes clear when you quit.
 
-[![Two current items and a snoozed export check with an Unsnooze button](snoozed.png)](snoozed.png)
+[![A snoozed policy decision with an Unsnooze button](snoozed.png)](snoozed.png)
 
 ### Review history
 
@@ -44,21 +44,27 @@ Expand review history to fetch the selected job's review rounds from its Mac. Th
 
 [![Expanded review round with verification and correctness verdicts](history.png)](history.png)
 
-### Recorded decisions
+### Answer a decision once
 
-Expand a policy or defect escalation for its recorded explanation. Use the Factory owner session to respond.
+Choose **Open Factory question in Linear** and use **Reply** beneath that question.
+A single answer in the verified Claude Code dialog also works. Factory handles
+the confirmation and label after the job moves.
 
-[![Recorded policy question about document retention](decision.png)](decision.png)
+[![A verified policy question with a direct link to Linear](decision.png)](decision.png)
+
+An answer waiting for processing leaves **Needs you**. The job stays in **Active jobs**.
+
+[![Factory has recorded the answer and needs no further reply](answer-recorded.png)](answer-recorded.png)
 
 ### Owner holds
 
-Check the reported lease and choose **Copy Job ID** to find the decision in the Factory owner session. An unavailable or conflicting owner stays unverified.
+A paused job stays visible without asking for a decision.
 
-[![Owner guidance and Copy Job ID for a policy review](owner-hold.png)](owner-hold.png)
+[![A hold with no reply requested](owner-hold.png)](owner-hold.png)
 
 ### Job alerts
 
-The filled bell indicates that notifications are enabled. Alerts use the Mac name and issue ID when available.
+The filled bell indicates that decision alerts are enabled. Alerts use the Mac name and issue ID when available.
 
 [![Active Jobs toolbar with the alerts bell enabled](alerts.png)](alerts.png)
 
@@ -76,9 +82,9 @@ Keep the last reading visible when a Mac loses its connection. The working count
 
 ### Needs you
 
-Check this list for decisions, failed checks and blocked agents. Here the importer needs a choice between two versions of a document.
+Only current owner decisions appear here. Check **Active jobs** for failed checks and **Blocked** for waiting agents.
 
-[![An import job waiting for a decision beside a failed check and an independent blocked agent](needs-you.png)](needs-you.png)
+[![The pending workspace decision in Needs you](needs-you.png)](needs-you.png)
 
 ### Pull requests
 
@@ -120,7 +126,7 @@ The MacBook Pro has disconnected. Its three agents remain available for inspecti
 
 ### Blocked
 
-A blocked pane can need input even when it has no Factory job. It stays visible here and in **Needs you**.
+A blocked pane stays visible in **Blocked** even when it has no Factory job. Only a confirmed owner decision appears in **Needs you**.
 
 [![A blocked Claude Code pane without a linked Factory job](blocked.png)](blocked.png)
 
@@ -170,7 +176,7 @@ After a disconnect, reopen **Send Task** on the same session. Choose **Review Dr
 
 [![Embedded terminal showing a synthetic Codex review on a sample Mac](terminal.png)](terminal.png)
 
-Run `bash Tools/capture-gallery.sh` to regenerate the launch, recovery, follow-up, owner hold, blocked agent, alert, connection and terminal images. The gallery uses sample data and captures only its own windows. The terminal and agent toolbar need macOS screen recording permission. It has no live probe, Herdr target, notifications or updater.
+Run `bash Tools/capture-gallery.sh` to regenerate the decision, board, launch, recovery, follow-up, hold, blocked agent, alert, connection and terminal images. The gallery uses sample data and captures only its own windows. Full-window captures need macOS screen recording permission. The gallery has no live probe, Herdr target, notifications or updater.
 
 ### Shared repository warning
 
@@ -251,3 +257,7 @@ When a poll fails, the last reading stays visible. Actions on that Mac stay disa
 The desktop board groups shared jobs once and shows who needs attention.
 
 [![Desktop board with sample jobs in four lanes](web-desktop.png)](web-desktop.png)
+
+Open a confirmed Factory question from your phone. Reply directly beneath the question in Linear.
+
+[![Policy decision with a link to the exact Linear thread](web-decision.png)](web-decision.png)

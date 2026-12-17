@@ -143,16 +143,18 @@ struct MonitoringTests {
     static func job(_ state: String, repo: String = "search", identity: String? = "copy", phase: String = "pr-open") -> Job {
         Job(id: "job", title: "Update exports", issue: "DEV-214", repo: repo, phase: phase,
             hold: "", home: "", lease: "other", ci: state, pr: 87, round: 1,
-            prURL: nil, issueURL: nil, record: nil, live: true, drift: nil, identity: identity, updatedAt: nil)
+            prURL: nil, issueURL: "https://linear.app/demo/issue/DEV-214", record: nil, live: true, drift: nil, identity: identity, updatedAt: nil)
     }
 
     static func mac(_ name: String, _ status: String = "working", proof: String = "same",
                     ci: String = "pass", error: String? = nil, identity: String? = "copy", phase: String = "pr-open",
-                    source: String = "live", kind: String? = nil) -> Mac {
+                    source: String = "live", kind: String? = nil, decision: OwnerDecision? = nil, revision: Int? = nil) -> Mac {
         let a = Agent(id: "w1:p1", name: "Carter", kind: "Claude", status: status,
                       workspace: "exports", proof: proof, job: "job", focused: false)
         var record = job(ci, identity: identity, phase: phase)
         record.escalation = kind
+        record.revision = revision
+        record.ownerDecision = decision
         return Mac(id: name, host: name, chip: "", link: "", source: source, ram: 0, free: nil,
                    jobs: [record], agents: error == nil ? [a] : [],
                    projects: [], herdrError: error, recordError: false)
@@ -241,41 +243,86 @@ struct MonitoringTests {
         }
     }
 
+    static func decisionMac(_ id: String, key: String = "a", kind: String = "POLICY", state: String = "reply",
+                            phase: String = "escalated", identity: String? = "copy", status: String = "idle") -> Mac {
+        mac(id, status, identity: identity, phase: phase, kind: kind,
+            decision: OwnerDecision(state: state, key: String(repeating: key, count: 64),
+                                    thread: state == "reply" ? "fac70a11-8c65-483a-8ad6-c0863f0aa15c" : nil))
+    }
+
     static func mirroredAlerts() {
-        let mini = mac("mini", phase: "escalated")
-        let laptop = mac("laptop", phase: "escalated")
+        let mini = decisionMac("mini")
+        let laptop = decisionMac("laptop")
         var log = RecentActivity()
-        let first = log.observe(previous: mac("mini"), current: mini, now: now)
-        let repeated = log.observe(previous: mac("laptop"), current: laptop, now: now.addingTimeInterval(2))
+        let first = log.observe(previous: mac("mini", "idle"), current: mini, now: now)
+        let repeated = log.observe(previous: mac("laptop", "idle"), current: laptop, now: now.addingTimeInterval(2))
         precondition(first.count == 1 && repeated.isEmpty)
         precondition(log.events.count == 1, "Mirrored escalation was recorded twice")
-        let other = mac("laptop", phase: "escalated", kind: "POLICY")
-        precondition(Item.combined([mini, other]).filter { !$0.isAgent }.count == 2)
+        let other = decisionMac("laptop", key: "b", kind: "DEFECT")
+        let conflicts = Item.combined([mini, other]).filter { !$0.isAgent }
+        precondition(conflicts.count == 2 && conflicts.allSatisfy { $0.decisionConflict && !$0.attention })
+        let scoped = Item.combined([mini, other], scope: "mini").filter { !$0.isAgent }
+        precondition(scoped.count == 1 && scoped[0].decisionConflict && !scoped[0].attention)
+        let home = mac("mini", phase: "escalated", kind: "POLICY", decision: mini.jobs[0].ownerDecision, revision: 4)
+        let newer = mac("laptop", phase: "escalated", kind: "POLICY", revision: 5)
+        precondition(!Item.combined([home, newer]).contains(where: \.attention))
+        let same = mac("laptop", phase: "escalated", kind: "POLICY", revision: 4)
+        precondition(Item.combined([home, same]).filter(\.attention).count == 1)
+        precondition(log.confirmedDecisions(in: conflicts, enabled: true).isEmpty && log.hasPendingDecisions)
+        let agreed = Item.combined([mini, laptop])
+        precondition(log.confirmedDecisions(in: agreed, enabled: true).count == 1 && !log.hasPendingDecisions)
+        precondition(log.confirmedDecisions(in: agreed, enabled: true).isEmpty)
         precondition(log.observe(previous: mac("laptop"), current: other, now: now.addingTimeInterval(3)).count == 1)
-        precondition(log.observe(previous: mac("laptop"), current: laptop, now: now.addingTimeInterval(45)).count == 1)
-        let single = mac("solo", identity: nil, phase: "escalated")
-        precondition(log.observe(previous: mac("solo", identity: nil), current: single, now: now.addingTimeInterval(46)).count == 1)
+        precondition(log.observe(previous: mac("laptop"), current: laptop, now: now.addingTimeInterval(65)).isEmpty)
+        let single = decisionMac("solo", identity: nil)
+        precondition(log.observe(previous: mac("solo", identity: nil), current: single, now: now.addingTimeInterval(66)).count == 1)
+        precondition(log.observe(previous: mac("solo", identity: nil), current: single, now: now.addingTimeInterval(67)).isEmpty)
+        precondition(log.confirmedDecisions(in: Item.all(single), enabled: false).isEmpty && !log.hasPendingDecisions)
         precondition(JobEvent.changes(from: mac("mini", source: "loading"), to: mini).isEmpty)
-        precondition(!first[0].target.matches(Item.all(mac("mini", identity: "reused"))[0]))
-        let finished = mac("mini", "done")
-        let alert = JobEvent.changes(from: mac("mini"), to: finished)[0]
-        let data = try! JSONEncoder().encode(alert.target)
+        precondition(JobEvent.changes(from: mac("mini"), to: mac("mini", "done")).isEmpty)
+        precondition(JobEvent.changes(from: mac("mini"), to: mac("mini", "blocked", ci: "fail")).isEmpty)
+        precondition(JobEvent.changes(from: mini, to: mini).isEmpty)
+        let recorded = decisionMac("mini", key: "c", state: "recorded")
+        var pending = RecentActivity()
+        pending.observe(previous: mac("mini"), current: mini, now: now)
+        precondition(pending.confirmedDecisions(in: conflicts, enabled: true).isEmpty && pending.hasPendingDecisions)
+        precondition(pending.confirmedDecisions(in: Item.all(recorded), enabled: true).isEmpty && !pending.hasPendingDecisions)
+        precondition(JobEvent.changes(from: mini, to: recorded).isEmpty)
+        precondition(!Item.all(recorded)[0].attention && Item.all(recorded)[0].reasons == ["Answer recorded"])
+        let changed = decisionMac("mini", key: "b")
+        precondition(JobEvent.changes(from: mini, to: changed).count == 1)
+        let pr = decisionMac("mini", key: "d", phase: "pr-open", status: "working")
+        precondition(Item.all(pr)[0].lane == .needs && Item.all(pr).filter(\.attention).count == 1)
+        precondition(JobEvent.changes(from: mac("mini"), to: pr).count == 1)
+        let terminal = decisionMac("mini", kind: "SENSITIVE", state: "terminal")
+        precondition(Item.all(terminal)[0].attention)
+        precondition(!Item.all(decisionMac("mini", kind: "SENSITIVE"))[0].attention)
+        precondition(!Item.all(decisionMac("mini", state: "dialog"))[0].attention)
+        precondition(!Item.all(decisionMac("mini", state: "checking"))[0].attention)
+        let invalid = mac("mini", phase: "escalated", kind: "POLICY",
+                          decision: OwnerDecision(state: "reply", key: String(repeating: "a", count: 64)))
+        precondition(!Item.all(invalid)[0].attention)
+        precondition(!Item.all(decisionMac("mini", state: "unexpected"))[0].attention)
+        precondition(Item.combined([mini], disconnected: ["mini"]).allSatisfy { !$0.attention })
+        let data = try! JSONEncoder().encode(first[0].target)
         let target = try! JSONDecoder().decode(JobReference.self, from: data)
-        precondition(target.matches(Item.all(finished)[0]))
-        precondition(!target.matches(Item.all(mac("mini", "done", proof: "new pane"))[0]))
-        precondition(!target.matches(Item.all(mac("mini", error: "Disconnected"))[0]))
+        precondition(target.matches(Item.all(mini)[0]))
+        precondition(!target.matches(Item.all(changed)[0]) && !target.matches(Item.all(recorded)[0]))
+        precondition(!target.matches(Item.all(decisionMac("mini", identity: "reused"))[0]))
     }
 
     static func triage() {
-        let a = mac("mini", "idle", ci: "fail")
-        let b = mac("laptop", "idle", ci: "fail")
+        let failed = Item.all(mac("mini", "idle", ci: "fail"))[0]
+        precondition(failed.attentionReasons == [.failedChecks] && failed.lane == .waiting && !failed.attention)
+        let a = decisionMac("mini")
+        let b = decisionMac("laptop")
         var row = Item.all(a)[0]
         let peer = Item.all(b)[0]
-        precondition(row.attentionReasons == [.failedChecks] && row.lane == .needs)
-        precondition(RowSection.sections([row, Item.all(mac("other"))[0]], grouping: .priority).count == 2)
+        precondition(row.attention && row.lane == .needs)
+        precondition(RowSection.sections([row, failed], grouping: .priority).count == 2)
         precondition(row.matches(" MINI   claude #87 ") && row.matches("PR 87") && !row.matches("mini codex"))
         precondition(row.replacement(in: [peer]) == peer.id)
-        precondition(row.replacement(in: [peer, Item.all(mac("third"))[0]]) == nil)
+        precondition(row.replacement(in: [peer, Item.all(decisionMac("third"))[0]]) == nil)
         precondition(Item.all(a)[1].replacement(in: Item.all(b)) == nil)
         var marks = TriageMarks()
         marks.togglePin(row)
@@ -290,6 +337,12 @@ struct MonitoringTests {
         marks.snooze(row, until: until)
         precondition(marks.until(row, now: now) == until && marks.until(peer, now: now) == nil)
         precondition(marks.until(row, now: until) == nil)
+        let busy = mac("mini", "working", ci: "fail", phase: "escalated", kind: "POLICY", decision: row.decision)
+        marks.reconcile(busy, now: now)
+        precondition(marks.until(Item.all(busy)[0], now: now) == until)
+        marks.reconcile(decisionMac("mini", key: "b"), now: now)
+        precondition(marks.until(row, now: now) == nil)
+        marks.snooze(row, until: until)
         marks.reconcile(mac("mini", "blocked", ci: "fail"), now: now)
         precondition(marks.until(row, now: now) == nil)
         marks.snooze(row, until: until)

@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import unicodedata
+import uuid
 
 ROOT = Path.home() / ".claude/factory"
 HERDR = next((str(p) for p in (Path.home() / ".local/bin/herdr", Path("/opt/homebrew/bin/herdr"),
@@ -28,11 +29,11 @@ REPO = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 CAP = 2 * 1024 * 1024
 
 
-def read_bytes(*parts):
+def read_bytes(*parts, root=None):
     """Only bounded, regular, unlinked-to-elsewhere files below Factory."""
     try:
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-        fd = os.open(ROOT, flags)
+        fd = os.open(root or ROOT, flags)
         try:
             device = os.fstat(fd).st_dev
             for part in parts[:-1]:
@@ -193,19 +194,24 @@ def history(job, port=9417):
     return dict(id=job, rounds=rounds[::-1])
 
 
+def question_section(body):
+    match = re.search(r"(?ms)^##[ \t]+For the human[ \t]*\n(.*?)(?=^##[ \t]|\Z)", body)
+    return match[1].strip() if match else ""
+
+
 def decision(job, kind, port=9417):
     if not JOB.fullmatch(job) or kind not in ("defect", "policy"):
-        raise RuntimeError("Check this decision in the owner session.")
+        raise RuntimeError("This decision cannot be shown here.")
     data = dashboard_json("/api/jobs/" + job + "/artifact/decision", port) or {}
     body = data.get("text")
     if data.get("key") == "decision" and isinstance(body, str):
         lines = body.splitlines()
-        if len(lines) >= 3 and lines[0].strip() == "ESCALATE" and lines[1].strip() == "KIND: " + kind.upper():
-            section = re.search(r"(?ms)^## For the human[ \t]*\n(.*?)(?=^## |\Z)", body)
-            if section and section[1].strip():
-                explanation = section[1].strip()
-                return dict(id=job, explanation=explanation[:4000] + ("…" if len(explanation) > 4000 else ""))
-    raise RuntimeError("No matching decision on this Mac. Check the owner session.")
+        if (len(lines) >= 3 and lines[0].strip().startswith("ESCALATE")
+                and re.fullmatch(r"KIND:\s*" + kind.upper(), lines[1].strip())):
+            section = question_section(body)
+            if section:
+                return dict(id=job, explanation=section)
+    raise RuntimeError("No matching question on this Mac. Refresh the job.")
 
 
 def check_rows(checks):
@@ -225,7 +231,7 @@ def job_cache(job):
         return {}
     if doc.get("id", job) != job or cache.get("id", job) != job:
         # Keep the per-Mac reading but withhold evidence for cross-Mac matching.
-        return dict(cache, branch=None)
+        return dict(cache, branch=None, id=None)
     return cache
 
 
@@ -237,12 +243,11 @@ def cached_rows():
                 yield dict(cache, id=job, title=cache.get("pr_title") or cache.get("request"))
 
 
-def shared_identity(row, source, issue):
+def shared_identity(row, issue, cache):
     # Dashboard rows omit branch and creation time. Read only this Mac's
     # corresponding cache, and never put the branch into the snapshot.
     if not issue or row.get("group") == "live-only" or row.get("linear") != issue:
         return None, None
-    cache = row if source == "offline" else job_cache(row["id"])
     branch, created = cache.get("branch"), cache.get("created")
     if (cache.get("linear") != issue or not isinstance(branch, str) or not branch.strip()
             or not isinstance(created, str) or "T" not in created
@@ -258,7 +263,129 @@ def shared_identity(row, source, issue):
     return identity, updated if type(updated) is int and 0 < updated < 2**63 else None
 
 
-def job_row(row, source):
+def factory_host():
+    # The runtime's home name can differ from the Mac's network name.
+    name = os.getenv("FACTORY_HOST")
+    if not name:
+        raw = read_bytes("nous-factory", "host", root=Path.home() / ".config")
+        name = raw.decode(errors="replace").strip() if raw is not None else socket.gethostname().split(".")[0]
+    return name.lower()
+
+
+def epoch(value):
+    try:
+        if isinstance(value, str):
+            return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except (OSError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def owner_decision(row, cache, linked, expected=None):
+    """Project routing metadata only. A receipt is evidence of a posted question, never an answer."""
+    job, phase = row["id"], row.get("phase")
+    if (phase not in ("escalated", "pr-open") or row.get("live") is not True or not JOB.fullmatch(job)
+            or row.get("group") == "live-only" or cache.get("id") != job
+            or row.get("hold") or cache.get("hold")
+            or any(cache.get(k) != row.get(k) for k in ("phase", "linear", "round", "pr", "kind", "home"))
+            or cache.get("home") not in (None, factory_host())
+            or any(cache.get(k) is not None and not isinstance(cache[k], dict)
+                   for k in ("decision", "answered", "resolve"))):
+        return None
+    shared = cache.get("decision") or {}
+    kind = cache.get("kind") or shared.get("kind")
+    if (shared.get("kind") not in (None, kind) or shared.get("round") not in (None, row.get("round"))
+            or (phase == "pr-open" and not number(row.get("pr")))):
+        return None
+    asked = cache.get("escalated_at") or cache.get("asked_at")
+    when = epoch(asked)
+    if (not all(isinstance(cache.get(k), (str, type(None))) for k in ("pushed_head", "linear", "kind", "home"))
+            or any(cache.get(k) is not None and type(cache[k]) is not int for k in ("pr", "round"))
+            or (when is None and not (asked is None and phase == "escalated" and kind == "SENSITIVE"))):
+        return None
+
+    # Keep this scope in step with helper/chat.py. Re-asks, changed heads and
+    # replacements must neither inherit an answer nor link to an old comment.
+    scope = dict(asked=asked, linear=cache.get("linear"), pr=cache.get("pr"), phase=phase, kind=kind,
+                 round=cache.get("round"), head=cache.get("pushed_head"))
+
+    def result(state, *, deferred_at=None, **more):
+        stamp = json.dumps([job, scope, state, deferred_at], sort_keys=True).encode()
+        return dict(state=state, key=hashlib.sha256(stamp).hexdigest(), kind=kind, **more)
+
+    if phase == "escalated":
+        if cache.get("resolve") and cache["resolve"].get("escalated_at") == cache.get("escalated_at"):
+            return result("resolve")
+        if kind == "SENSITIVE":
+            return result("terminal")
+    if kind not in ("POLICY", "DEFECT", None):
+        return None
+    raw = read_bytes("jobs", job, "decision.md")
+    if not raw:
+        return None
+    try:
+        body = raw.decode().replace("\r\n", "\n")
+    except UnicodeError:
+        return None
+    lines = body.splitlines()
+    if len(lines) < 2 or not lines[0].strip().startswith("ESCALATE"):
+        return None
+    header = re.fullmatch(r"KIND:\s*(POLICY|DEFECT|SENSITIVE)", lines[1].strip())
+    if not header or kind not in (None, header[1]):
+        return None
+    kind = scope["kind"] = header[1]
+    if kind == "SENSITIVE":
+        return result("terminal") if phase == "escalated" else None
+    if phase == "pr-open" and not text(shared.get("verdict") or lines[0]).startswith("ESCALATE"):
+        return None
+    question = question_section(body)
+    if not question or (expected and expected != (kind.lower(), question)):
+        return None
+    scope["question"] = hashlib.sha256(question.encode()).hexdigest()[:12]
+    answer = cache.get("answered") or {}
+    current = answer.get("scope") == scope and (epoch(answer.get("at")) or 0) > when
+    if current and answer.get("deferred") is not True:
+        # "missing" is a delayed read of an earlier reply. Factory can
+        # recover it on its own. Only an explicit deferral asks again.
+        return result("checking" if answer.get("deferred") else "recorded")
+    deferred_at = answer.get("at") if current else None
+    if not cache.get("linear"):
+        return result("dialog", deferred_at=deferred_at)
+    if not linked:
+        return None
+    # helper/store.py comment_uuid uses the first 16 SHA-256 bytes with v4 bits.
+    key = json.dumps([job, scope], sort_keys=True)
+    digest = hashlib.sha256(("factory-comment:" + key).encode()).digest()
+    thread = "fac70a11-" + str(uuid.UUID(bytes=digest[:16], version=4))[9:]
+    if read_bytes("jobs", job, ".question-" + thread) != b"":
+        return None
+    return result("followUp" if current else "reply", thread=thread, deferred_at=deferred_at)
+
+
+def dashboard_source(data):
+    if not data:
+        return "offline"
+    command = data.get("command", {})
+    status = command.get("status") if isinstance(command, dict) else "invalid"
+    # The dashboard may serve its previous result while the live list refreshes.
+    if status == "loading" or (data.get("source") == "live" and (
+            status not in (None, "answer") or command.get("running") is True)):
+        return "loading"
+    return data.get("source", "offline")
+
+
+def current_question(job, key, expected=None):
+    if JOB.fullmatch(job) and re.fullmatch(r"[0-9a-f]{64}", key):
+        data = dashboard() or {}
+        rows = [r for r in objects(data.get("rows")) if r.get("id") == job]
+        if len(rows) == 1 and dashboard_source(data) == "live":
+            answer = job_row(rows[0], "live", expected).get("ownerDecision")
+            if answer and answer["key"] == key:
+                return answer
+    raise RuntimeError("This question is no longer confirmed. Refresh the job.")
+
+
+def job_row(row, source, expected=None):
     checks = row.get("checks") if source != "offline" else None
     ci = checks.get("state") if isinstance(checks, dict) else None
     issue = text(row.get("linear"))
@@ -271,14 +398,19 @@ def job_row(row, source):
     url = text(row.get("pr_url"), 220)
     valid = pr and source != "offline" and re.fullmatch(
         r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9._-]*/pull/" + str(pr), url)
-    identity, updated = shared_identity(row, source, issue)
+    cache = row if source == "offline" else job_cache(row["id"])
+    identity, updated = shared_identity(row, issue, cache)
+    routing = owner_decision(row, cache, linked, expected) if source == "live" else None
+    shared = cache.get("decision") if isinstance(cache.get("decision"), dict) else {}
+    kind = routing.pop("kind") if routing else row.get("kind") or shared.get("kind")
     checks = checks if isinstance(checks, dict) else {}
     waits = [dict(job=w["job"], kind=text(w.get("kind"), 64)) for w in objects(row.get("waits_on"))[:100]
              if isinstance(w.get("job"), str) and JOB.fullmatch(w["job"])]
     owner = row.get("lease") if isinstance(row.get("lease"), dict) else {}
     return dict(id=row["id"], title=text(row.get("title")), phase=text(row.get("phase")) or "unknown",
-                identity=identity, updatedAt=updated,
-                escalation=text(row.get("kind"), 40) if row.get("phase") == "escalated" else "",
+                identity=identity, updatedAt=updated, revision=number(cache.get("rev")) if identity else None,
+                escalation=text(kind, 40) if row.get("phase") == "escalated" or routing else "",
+                ownerDecision=routing,
                 maxRounds=number(row.get("max_rounds")), age=number(row.get("age_s")),
                 cacheAge=number(row.get("cache_age_s")), heartbeat=number(row.get("lease_beat_age_s")),
                 leaseHost=text(owner.get("host")), dependencies=waits,
@@ -480,7 +612,7 @@ def checkout_id(folder):
 
 def snapshot():
     data = dashboard()
-    source = data["source"] if data else "offline"
+    source = dashboard_source(data)
     rows = data["rows"] if data else cached_rows()
     jobs = {r["id"]: job_row(r, source) for r in rows if isinstance(r, dict)
             and isinstance(r.get("id"), str) and JOB.fullmatch(r["id"])
@@ -496,8 +628,6 @@ def snapshot():
         row["record"] = name
         if not error and not any(a["job"] == job for a in agents):
             row["drift"] = True
-    if data and isinstance(data.get("command"), dict) and data["command"].get("status") == "loading":
-        source = "loading"
     capabilities = [] if error or record_error else ["agentControls", "terminalV1"]
     checkouts = {name: key for name, path in projects().items() if (key := checkout_id(path))}
     return dict(hardware(), source=source, jobs=list(jobs.values()), agents=agents,
@@ -752,8 +882,15 @@ def main(args):
         return snapshot()
     if len(args) == 2 and args[0] == "history":
         return history(args[1])
-    if len(args) == 3 and args[0] == "decision":
-        return decision(*args[1:])
+    if len(args) == 3 and args[0] == "question":
+        return current_question(*args[1:])
+    if len(args) == 4 and args[0] == "decision":
+        _, job, kind, key = args
+        explanation = decision(job, kind)["explanation"]
+        route = current_question(job, key, (kind, explanation))
+        if route["state"] not in ("reply", "followUp", "dialog"):
+            raise RuntimeError("This question is no longer open.")
+        return dict(id=job, explanation=explanation[:4000] + ("…" if len(explanation) > 4000 else ""))
     if args == ["hardware"]:
         return hardware()
     if len(args) == 4 and args[0] == "start":

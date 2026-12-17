@@ -27,6 +27,9 @@ def ticket(mac, number, title, repo, phase, state, agent, runtime, pr=None, ci="
 
 ticket(mini, 428, "Add incremental indexing for large repositories", "search", "build", "working", "indexer", "Codex")
 ticket(book, 425, "Resolve conflicting workspace permissions", "platform", "escalated", "blocked", "permissions", "Claude Code")
+book["jobs"][-1].update(
+    issueURL="https://linear.app/demo/issue/DEV-425",
+    ownerDecision=dict(state="reply", key="b"*64, thread="fac70a11-8c65-483a-8ad6-c0863f0aa15c"))
 ticket(mini, 422, "Keep filters in sync across tabs", "console", "pr-open", "done", "filters", "Codex", 218, "pass")
 ticket(book, 418, "Restore recent projects on launch", "desktop", "build", None, "", "")
 ticket(book, 431, "Review the offline cache migration", "desktop", "review", "working", "cache-review", "Claude Code")

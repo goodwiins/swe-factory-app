@@ -56,34 +56,9 @@ struct TriageMarks {
         case local(String, String)
     }
 
-    private struct Evidence: Equatable {
-        let identity, repo, phase, hold, ci, lease, proof, status: String?
-        let round, pr: Int?
-        let reasons: [AttentionReason]
-        let sequence: UInt64?
-        let live: Bool?
-
-        init(_ item: Item) {
-            let job = item.job
-            identity = job?.identity
-            repo = job?.repo
-            phase = job?.phase
-            hold = job?.hold
-            ci = job?.ci
-            lease = job?.lease
-            round = job?.round
-            pr = job?.pr
-            reasons = item.attentionReasons
-            proof = item.agent?.proof
-            status = item.agent?.status
-            sequence = item.agent?.changeSequence
-            live = job?.live
-        }
-    }
-
     private struct Snooze {
         let host: String
-        let evidence: Evidence
+        let question: JobReference
         let until: Date
     }
 
@@ -104,12 +79,17 @@ struct TriageMarks {
     }
 
     mutating func snooze(_ item: Item, until: Date?) {
-        snoozes[item.id] = until.map { Snooze(host: item.mac.id, evidence: Evidence(item), until: $0) }
+        guard let until, item.attention, let key = item.decision?.key, let job = item.job else {
+            snoozes[item.id] = nil
+            return
+        }
+        // Agent activity and CI churn do not change the owner's question.
+        snoozes[item.id] = Snooze(host: item.mac.id, question: JobReference(job, decisionKey: key), until: until)
     }
 
     func until(_ item: Item, now: Date) -> Date? {
         guard !item.offline, let snooze = snoozes[item.id], snooze.until > now,
-              snooze.evidence == Evidence(item) else { return nil }
+              snooze.question.matches(item) else { return nil }
         return snooze.until
     }
 
@@ -118,7 +98,7 @@ struct TriageMarks {
         let rows = Item.all(mac)
         snoozes = snoozes.filter { key, value in
             value.host != mac.id || (value.until > now && rows.contains {
-                $0.id == key && $0.attention && Evidence($0) == value.evidence
+                $0.id == key && value.question.matches($0)
             })
         }
     }
