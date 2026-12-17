@@ -6,9 +6,10 @@ struct GalleryApp: App {
     @StateObject private var fleet = Fleet()
 
     private let remote = "macbook-pro.local"
-    private let agent = Agent(id: "w2:p1", name: "Index review", kind: "codex", status: "idle",
+    private let agent = Agent(id: "w2:p1", name: "Index review", kind: "codex",
+                              status: CommandLine.arguments.contains("--blocked-inspector") ? "blocked" : "idle",
                               workspace: "Search index", proof: String(repeating: "a", count: 64), job: nil,
-                              focused: false, controlReady: true, interactiveReady: true)
+                              focused: false, controlReady: true, interactiveReady: true, sessionVerified: true)
 
     init() {
         if CommandLine.arguments.contains("--recovery") {
@@ -25,6 +26,11 @@ struct GalleryApp: App {
         samples.select(.agents)
         samples.selection = remote + "/agent/" + agent.id
         samples.agentAlertsEnabled = true
+        if CommandLine.arguments.contains("--follow-up") {
+            let key = FollowUpKey(TerminalTarget(mac: laptop, agent: agent))!
+            samples.followUps.edit("Check how the index handles duplicate entries.", for: key)
+        }
+        if CommandLine.arguments.contains("--routes") { samples.updated[remote] = Date() }
         _fleet = StateObject(wrappedValue: samples)
     }
 
@@ -41,7 +47,7 @@ struct GalleryApp: App {
             link: id.isEmpty ? "This Mac" : "Thunderbolt", source: "live", ram: 48 * 1024 * 1024 * 1024,
             free: 65, jobs: jobs, agents: id.isEmpty ? [] : [agent], projects: projects,
             herdrError: nil, recordError: false, probeVersion: 1, capabilities: ["agentControls", "terminalV1"],
-            checkouts: ["example": "afb12568", "search": "103464a8"], accountID: String(repeating: "a", count: 64))
+            checkouts: ["example": "afb12568", "search": "103464a8"], accountID: String(repeating: id.isEmpty ? "a" : "b", count: 64))
     }
 
     var body: some Scene {
@@ -51,6 +57,18 @@ struct GalleryApp: App {
                     NewAgentSheet(destination: "").fixedSize()
                 } else if CommandLine.arguments.contains("--routes") {
                     AlternateConnection(id: remote).padding(20).frame(width: 460).fixedSize()
+                } else if CommandLine.arguments.contains("--follow-up") {
+                    AgentOperationSheet(operation: AgentOperation(
+                        target: TerminalTarget(mac: sample(remote), agent: agent), kind: .prompt)).fixedSize()
+                } else if CommandLine.arguments.contains("--blocked-inspector") {
+                    Inspector(item: Item.all(sample(remote))[0]).frame(width: 580, height: 385)
+                } else if CommandLine.arguments.contains("--owner-hold") {
+                    let job = Job(id: "2026-01-01-search", title: "Review search index", issue: "", repo: "example",
+                                  phase: "escalated", hold: "Policy review", home: "Sample-Studio", lease: "remote",
+                                  ci: "", pr: nil, round: nil, prURL: nil, issueURL: nil, record: nil, live: true,
+                                  drift: nil, identity: nil, updatedAt: nil, leaseHost: "Sample-Studio", escalation: "policy")
+                    let row = Item(mac: sample(remote), job: job, agent: nil, isAgent: false, separateAlert: false, otherCopies: [])
+                    JobActivity(item: row, job: job).padding(20).frame(width: 520).fixedSize()
                 } else if CommandLine.arguments.contains("--alerts") {
                     FactoryWindow().frame(width: 1200, height: 720)
                 } else {
