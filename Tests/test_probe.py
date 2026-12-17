@@ -1,5 +1,7 @@
 """Synthetic Factory trees and Herdr. Never run a live agent or installed helper."""
+import io
 import json
+import socket
 import os
 from pathlib import Path
 import sys
@@ -19,6 +21,23 @@ read_hardware = probe.hardware
 JOB = "2026-12-14-fix-search"
 NAME = "fjob-fix-search-abcd"
 NONCE = "0123456789ab"
+
+
+class InputTransportTest(unittest.TestCase):
+    def test_text_never_enters_argv_or_retries(self):
+        for op, key in [("prompt", "text"), ("rename", "name")]:
+            with self.subTest(op=op), patch.object(probe, "HERDR", "fixture"), \
+                    patch.object(probe.subprocess, "run") as process, \
+                    patch.object(socket, "socket") as connect:
+                conn = connect.return_value.__enter__.return_value
+                stream = conn.makefile.return_value.__enter__.return_value
+                stream.readline.return_value = b'{"id":"different","result":{"agent":{"pane_id":"w1:p1"}}}\n'
+                with self.assertRaises(RuntimeError):
+                    probe.herdr("agent", op, "w1:p1", "private")
+                process.assert_not_called()
+                conn.sendall.assert_called_once()
+                data = json.loads(conn.sendall.call_args[0][0])
+                self.assertEqual(data["params"], {"target": "w1:p1", key: "private"})
 
 
 class ProbeTest(unittest.TestCase):
@@ -544,6 +563,52 @@ class ProbeTest(unittest.TestCase):
         os.link(linked, self.root / "hardlink")
         self.assertIsNone(probe.read_record("hardlink"))
 
+    def wire(self, *args):
+        payload = io.TextIOWrapper(io.BytesIO(json.dumps(args).encode()))
+        with patch.object(sys, "stdin", payload), patch.object(probe, "hostname", return_value="Sample"):
+            return probe.main(["input"])
+
+    def test_checkout_rejection_creates_nothing(self):
+        self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        for runtime in ("codex", "claude"):
+            reply = self.wire("start", runtime, "demo", NONCE, "Sample", "stale", "test")
+            self.assertEqual((reply["outcome"], reply["launchID"]), ("rejected", NONCE))
+            check = self.wire("recover", runtime, "demo", NONCE, "Sample")
+            self.assertEqual(check["outcome"], "uncertain")
+        self.assertTrue(all(c[1] == "list" for c in self.calls))
+
+    def test_lost_reply_never_replays(self):
+        profile = self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+        key = probe.snapshot()["checkouts"]["demo"]
+        for failure in ("create", "start", "prompt", None):
+            self.agents, self.spaces = self.agents[:1], self.spaces[:1]
+            self.calls.clear()
+            def lost(*args, **kwargs):
+                result = self.fake(*args, **kwargs)
+                if args[:2] == ("agent", "start"):
+                    self.agents.append(result["agent"])
+                if args[1] == failure:
+                    raise RuntimeError("lost response")
+                return result
+            with self.subTest(failure=failure), patch.object(probe, "herdr", lost):
+                reply = self.wire("start", "codex", "demo", NONCE, "Sample", key, "task")
+                expected = {None: "created", "prompt": "taskUnconfirmed"}.get(failure, "uncertain")
+                self.assertEqual((reply["outcome"], reply["launchID"]), (expected, NONCE))
+                profile.unlink()
+                result = self.wire("recover", "codex", "demo", NONCE, "Sample")
+                self.assertEqual(result["outcome"], "uncertain" if failure == "create" else "existing")
+                self.assertEqual(sum(c[1] == "create" for c in self.calls), 1)
+                self.assertEqual(sum(c[1] == "prompt" for c in self.calls), int(failure in (None, "prompt")))
+                self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
+
+    def test_prompt_acknowledgement_and_preflight_are_distinct(self):
+        self.add_independent()
+        row = probe.snapshot()["agents"][-1]
+        args = ["prompt", "Sample", row["id"], row["proof"], "idle"]
+        self.assertEqual(self.wire(*args, "22", "task")["outcome"], "rejected")
+        self.assertEqual(self.wire(*args, "", "task")["outcome"], "delivered")
+        self.assertEqual(sum(c[1] == "prompt" for c in self.calls), 1)
+
     def test_project_only_launch_and_stale_checkout(self):
         folder = self.root / "checkout"
         folder.mkdir()
@@ -555,7 +620,7 @@ class ProbeTest(unittest.TestCase):
         folder.rmdir()
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             probe.start("codex", "demo", NONCE)
-        self.assertFalse(self.calls)
+        self.assertTrue(all(c[1] == "list" for c in self.calls))
 
     def test_registered_name_cannot_silently_move_to_another_checkout(self):
         self.put("repos/demo.json", dict(name="demo", path=str(self.root)))
