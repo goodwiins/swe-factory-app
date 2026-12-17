@@ -1,10 +1,10 @@
 # SWE Factory for Mac in screenshots
 
 Follow a job from the queue to its Herdr pane, then compare the readings from two Macs.
-These are native macOS screenshots from a test build with sample jobs, agents and connections.
+The native app and web monitor screenshots use sample jobs, agents and connections.
 The examples use simulated actions. Select any image to see it at full resolution.
 
-[Jobs](#jobs) · [Herdr agents](#herdr-agents) · [Macs](#macs) · [Shared jobs](#shared-jobs) · [Connection problems](#connection-problems)
+[Jobs](#jobs) · [Herdr agents](#herdr-agents) · [Macs](#macs) · [Shared jobs](#shared-jobs) · [Connection problems](#connection-problems) · [Web monitor](#web-monitor)
 
 ## Jobs
 
@@ -136,15 +136,9 @@ If the Mac has no available projects, launch stays disabled. Register a project 
 
 ### Recover a launch
 
-After a lost reply, check the same Mac, project and runtime. The app looks for a matching workspace before offering **Open Existing Agent**. Starting another agent requires confirmation.
+Open **New Agent** on the original Mac. **Check Previous Launch** looks up the saved ID even if you changed runtimes. **Open Existing Agent** checks the current session again. Check Herdr before sending any unconfirmed task. **Set Aside** keeps the ID available while you start separate work.
 
-[![Previous launch with a check action and a separate start option](recovery.png)](recovery.png)
-
-### Independent agent alerts
-
-Use the bell in **All agents** to turn on notifications for blocked or finished independent agents. Selecting a notification rechecks the original Mac and agent.
-
-[![Independent agent inspector with notifications enabled](agent-alerts.png)](agent-alerts.png)
+[![New Agent showing a previous Claude launch while Codex is selected](recovery.png)](recovery.png)
 
 ## Embedded terminal
 
@@ -221,3 +215,15 @@ When a poll fails, the last reading stays visible. Actions on that Mac stay disa
 [![Disconnected MacBook Pro showing its last reading and a failed SSH connection](disconnected.png)](disconnected.png)
 
 [Back to the app and setup guide](../../README.md)
+
+## Web monitor
+
+[Run the sample or connect your Macs](../../Web/README.md). The phone starts with a list grouped by activity. On a tablet, the Macs view shows each computer’s agents and estimated free memory side by side.
+
+| Phone | Tablet |
+| --- | --- |
+| [![Phone list of eight sample jobs](web-phone.png)](web-phone.png) | [![Tablet with separate Mac mini and MacBook Pro readings](web-tablet.png)](web-tablet.png) |
+
+The desktop board groups shared jobs once and shows who needs attention.
+
+[![Desktop board with sample jobs in four lanes](web-desktop.png)](web-desktop.png)

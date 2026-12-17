@@ -1,0 +1,206 @@
+import SwiftUI
+
+typealias LaunchState<Value> = SwiftUI.State<Value>
+
+struct NewAgentSheet: View {
+    @EnvironmentObject private var fleet: Fleet
+    @Environment(\.dismiss) private var dismiss
+    @LaunchState var destination: String?
+    @LaunchState private var runtime = "codex"
+    @LaunchState private var selected: LaunchDestination?
+    @LaunchState private var transfer: Transfer?
+
+    private struct Transfer: Identifiable {
+        let id = UUID()
+        let source, target: LaunchDestination
+    }
+
+    private var mac: Mac? { destination.flatMap { fleet.machines[$0] } }
+    private var projects: [String] { mac?.projects ?? [] }
+
+    private func choose(_ project: String?) {
+        guard let mac, let project else { selected = nil; return }
+        selected = LaunchDestination(mac, project: project, runtime: runtime)
+    }
+
+    private var reason: String? {
+        guard let destination else { return "Choose the Mac where the agent will run." }
+        guard fleet.available.contains(destination), let mac else {
+            return fleet.acting.contains(destination) ? "Waiting for Herdr…" : "Mac unavailable. Refresh to reconnect."
+        }
+        guard mac.supports("agentControls") else { return "Refresh to verify Herdr and Factory ownership." }
+        guard !projects.isEmpty else { return "No Factory projects on this Mac. Register a project and refresh." }
+        guard let selected else { return "Choose a Factory project." }
+        return fleet.launchProblem(selected)
+    }
+
+    private func label(_ target: LaunchDestination) -> String {
+        let launch = target.launch
+        return "\(fleet.label(launch.target)) · \(launch.project) · \(launch.runtime) · \(target.checkout.prefix(8))"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("New Herdr agent", systemImage: "terminal").font(.title2.bold())
+                Spacer()
+                if let destination {
+                    Button("Refresh", systemImage: "arrow.clockwise") { fleet.refresh(only: destination) }
+                        .disabled(fleet.loading.contains(destination))
+                }
+            }
+            Picker("Mac", selection: Binding(get: { destination }, set: { value in
+                selected = nil
+                destination = value
+            })) {
+                Text("Choose a Mac").tag(nil as String?)
+                ForEach(fleet.targets, id: \.self) { id in
+                    Text(fleet.label(id) + (fleet.offline.contains(id) ? " · Offline" : "")).tag(Optional(id))
+                }
+            }
+            let records = fleet.launches.records.filter { destination == nil || $0.launch.target == destination }
+            if !records.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(records) { record in LaunchRecovery(record: record) }
+                    }
+                }.frame(height: records.count == 1 ? 158 : 192)
+            }
+            Picker("Factory project", selection: Binding(get: { selected?.launch.project }, set: choose)) {
+                Text("Choose a project").tag(nil as String?)
+                ForEach(projects, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            .disabled(projects.isEmpty)
+            Picker("Agent", selection: Binding(get: { runtime }, set: { kind in
+                let project = selected?.launch.project
+                runtime = kind
+                choose(project)
+            })) {
+                Text("Codex").tag("codex")
+                Text("Claude Code").tag("claude")
+            }.pickerStyle(.segmented)
+            if let selected {
+                if let mac, !selected.matches(mac) {
+                    Button("Choose Project Again") { choose(nil) }
+                } else if fleet.launches.active(selected.launch) == nil {
+                    editor(selected)
+                }
+                if fleet.machines.values.contains(where: { $0.jobs.contains { !$0.finished && $0.repo == selected.launch.project } }) {
+                    Label("Active jobs use this project. Check the lease and worktree before editing.",
+                          systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            }
+            if !fleet.launches.drafts.isEmpty {
+                savedDrafts
+            }
+            if let reason {
+                Text(reason).font(.callout).foregroundStyle(.secondary).accessibilityLabel("Start unavailable. " + reason)
+            }
+            Divider()
+            HStack {
+                if let selected { Text(label(selected)).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                let rendered = selected
+                let text = rendered.flatMap { fleet.launches.drafts[$0] } ?? ""
+                Button(text.isEmpty ? "Start Agent" : "Start & Send Task") {
+                    guard let rendered, fleet.submit(rendered, current: selected, displayed: text) else { return }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(reason != nil)
+            }
+        }
+        .padding(24).frame(width: 540)
+        .onAppear {
+            if let destination, !fleet.launches.requireSelection.contains(destination),
+               projects.count == 1 && selected == nil { choose(projects.first) }
+        }
+        .onChange(of: fleet.openedLaunch) { _, id in if id != nil { dismiss() } }
+        .confirmationDialog("Move this draft?", isPresented: Binding(get: { transfer != nil },
+            set: { if !$0 { transfer = nil } }), presenting: transfer) { move in
+            Button("Move Draft") {
+                guard move.target == selected, let mac, move.target.matches(mac) else { return }
+                _ = fleet.launches.move(from: move.source, to: move.target)
+            }
+        } message: { move in
+            Text("From \(label(move.source))\nTo \(label(move.target))\nReview the task before sending.")
+        }
+    }
+
+    @ViewBuilder private func editor(_ target: LaunchDestination) -> some View {
+        TextField("Initial task (optional)", text: Binding(get: { fleet.launches.drafts[target] ?? "" },
+            set: { fleet.launches.edit($0, at: target) }), axis: .vertical)
+            .id(target).lineLimit(2...4).textFieldStyle(.roundedBorder)
+        let count = fleet.launches.drafts[target]?.utf8.count ?? 0
+        Text("\(count) of 8,192 bytes · Drafts stay in memory until you quit.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private var savedDrafts: some View {
+        Menu("Saved drafts (\(fleet.launches.drafts.count))") {
+            ForEach(fleet.launches.drafts.keys.sorted { label($0) < label($1) }, id: \.self) { source in
+                Menu(label(source)) {
+                    Button("Move Draft Here…") {
+                        if let selected { transfer = Transfer(source: source, target: selected) }
+                    }.disabled(selected == nil || selected.flatMap { fleet.launches.drafts[$0] } != nil
+                               || selected.flatMap { fleet.launches.active($0.launch) } != nil)
+                    Button("Discard Draft", role: .destructive) { fleet.launches.edit("", at: source) }
+                }
+            }
+        }.fixedSize()
+    }
+}
+
+private struct LaunchRecovery: View {
+    @EnvironmentObject private var fleet: Fleet
+    @LaunchState private var confirm = false
+    let record: LaunchRecord
+
+    var body: some View {
+        let target = record.launch.target
+        let mac = fleet.machines[target]
+        let ready = fleet.available.contains(target) && mac?.supports("agentControls") == true
+            && mac.map(record.belongs) == true
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Label(record.setAside ? "Set aside" : "Unconfirmed launch", systemImage: "clock")
+                        .font(.headline)
+                    Spacer()
+                    Text("\(fleet.label(target)) · \(record.launch.project) · \(record.launch.runtime)")
+                }
+                Text(record.name).font(.caption.monospaced()).textSelection(.enabled)
+                if let mac, !record.belongs(to: mac) {
+                    Text("Reconnect the original Mac and login to check this launch.")
+                } else {
+                    Text(fleet.launches.feedback[record.id] ?? (record.account == nil
+                         ? "Earlier launch. Verify this Mac and login before checking."
+                         : "Checking only looks for this agent. It never resends a task."))
+                        .font(.callout).foregroundStyle(.secondary)
+                    if let draft = fleet.launches.submitted[record.id] {
+                        DisclosureGroup("Review first task · delivery unknown") {
+                            Text(verbatim: draft).textSelection(.enabled)
+                        }
+                    }
+                }
+                HStack {
+                    Button("Check Previous Launch") { fleet.checkLaunch(record) }.disabled(!ready)
+                    if let ref = fleet.launches.checks[record.id], let mac, ref.eligible(in: mac, for: record) != nil {
+                        Button("Open Existing Agent") { fleet.checkLaunch(record, opening: ref) }
+                            .disabled(!ready || fleet.loading.contains(target))
+                    }
+                    Spacer()
+                    if !record.setAside {
+                        Button("Set Aside…") { confirm = true }.disabled(fleet.acting.contains(target))
+                            .confirmationDialog("Set aside this launch?", isPresented: $confirm) {
+                                Button("Set Aside") { fleet.launches.setAside(record) }
+                            } message: {
+                                Text("The agent may still be running. Its ID stays available for checks. Starting a new agent is a separate step.")
+                            }
+                    }
+                }
+            }.padding(6).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}

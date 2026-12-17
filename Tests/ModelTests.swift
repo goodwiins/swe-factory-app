@@ -7,39 +7,70 @@ struct ModelTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let launch = PendingLaunch(target: "sample", runtime: "codex", project: "demo")
-        let first = "123456abcdef"
-        defaults.set(first, forKey: "pending.sample.codex.demo")
+        let legacy = "123456abcdef"
+        defaults.set(legacy, forKey: launch.legacyKey)
+        var store = LaunchStore(defaults: defaults)
+        let old = store.active(launch)!
+        precondition(old.id == legacy && old.account == nil)
+        let account = String(repeating: "a", count: 64)
+        var mac = Mac(id: "sample", host: "Test", chip: "", link: "", source: "offline", ram: 0, free: nil,
+                      jobs: [], agents: [], projects: ["demo"], herdrError: nil, recordError: false,
+                      checkouts: ["demo": "one"], accountID: account)
+        let target = LaunchDestination(mac, project: "demo", runtime: "codex")!
+        precondition(store.begin(target) == nil)
+        store.setAside(old)
+        store.edit("first task", at: target)
+        let record = store.begin(target)!
+        precondition(store.submitted[record.id] == "first task" && store.drafts.isEmpty)
+        precondition(!String(describing: defaults.dictionaryRepresentation()).contains("first task"))
         for _ in 0..<20 {
-            let reopened = UserDefaults(suiteName: suite)!
-            precondition(launch.begin(in: reopened) == first)
+            let restored = LaunchStore(defaults: UserDefaults(suiteName: suite)!)
+            precondition(restored.active(launch) == record && restored.submitted.isEmpty)
+            precondition(restored.records.count == 2)
         }
-        precondition(PendingLaunch(target: "other", runtime: "codex", project: "demo").pendingID(in: defaults) == nil)
-        for reply in [["error": "Unconfirmed"], ["message": "Workspace exists"],
-                      ["confirmedLaunch": "different"], ["confirmedLaunch": first, "error": "Conflict"]] {
-            launch.finish(first, reply: reply, in: defaults)
-            precondition(launch.begin(in: defaults) == first)
+        store.edit("new draft", at: target)
+        store.finish(old)
+        precondition(store.active(launch) == record)
+        store.finish(record)
+        precondition(store.drafts[target] == "new draft" && store.active(launch) == nil)
+        let second = store.begin(target)!
+        store.finish(record)
+        precondition(store.active(launch) == second)
+        store.finish(second, restore: target)
+        precondition(store.drafts[target] == "new draft")
+        mac.checkouts = ["demo": "different"]
+        precondition(!target.matches(mac))
+        let changed = LaunchDestination(mac, project: "demo", runtime: "codex")!
+        store.edit("other", at: changed)
+        precondition(!store.move(from: target, to: changed))
+        store.edit("", at: changed)
+        precondition(store.move(from: target, to: changed))
+        mac.accountID = "different"
+        precondition(!record.belongs(to: mac) && !changed.matches(mac))
+        store.forget("sample")
+        precondition(store.drafts.isEmpty && store.submitted.isEmpty)
+        let reply = ["confirmedLaunch": legacy]
+        precondition(LaunchOutcome(reply, expectedID: legacy, creating: true, hasTask: true) == .uncertain)
+        precondition(LaunchOutcome(reply, expectedID: legacy, creating: true, hasTask: false) == .created)
+        for invalid in [["launchID": legacy, "outcome": "rejected"],
+                        ["launchID": "different", "outcome": "created", "confirmedLaunch": legacy],
+                        ["launchID": legacy, "outcome": "created", "confirmedLaunch": legacy, "error": "failed"],
+                        ["launchID": legacy, "outcome": "created", "confirmedLaunch": legacy, "taskUnconfirmed": "true"]] {
+            precondition(LaunchOutcome(invalid, expectedID: legacy, creating: true, hasTask: true) == .uncertain)
         }
-        launch.finish(first, reply: ["confirmedLaunch": first], in: defaults)
-        let second = launch.begin(in: defaults)
-        precondition(second != first)
-        launch.finish(first, reply: ["confirmedLaunch": first], in: defaults)
-        precondition(launch.begin(in: defaults) == second)
-        launch.finish(second, reply: ["confirmedLaunch": second, "taskUnconfirmed": "true"], in: defaults)
-        precondition(launch.pendingID(in: defaults) == second)
-        precondition(launch.replace(first, in: defaults) == nil)
-        precondition(PendingLaunch.projects(on: "sample", runtime: "codex", in: defaults) == ["demo"])
-        precondition(PendingLaunch.projects(on: "sample", runtime: "claude", in: defaults).isEmpty)
-        let third = launch.replace(second, in: defaults)!
-        precondition(third != second && launch.pendingID(in: defaults) == third)
-        let recovery = Action.recover("codex", "demo", third, host: "Sample")
-        precondition(recovery.arguments == ["input"] && recovery.input == ["recover", "codex", "demo", third, "Sample"])
+        let recovery = Action.recover("codex", "demo", legacy, host: "Sample")
+        precondition(recovery.arguments == ["input"] && recovery.input == ["recover", "codex", "demo", legacy, "Sample"])
+        precondition(TaskText.problem(String(repeating: "é", count: 4096)) == nil)
+        precondition(TaskText.problem(String(repeating: "é", count: 4096) + "a") != nil)
+        precondition(TaskText.problem("\u{1b}") != nil)
     }
 
     static func reconciliation() {
         func job(_ n: Int, _ phase: String, live: Bool = false, repo: String = "",
-                 key: String? = "copy", time: Int? = 10, home: String = "", lease: String = "") -> Job {
+                 key: String? = "copy", time: Int? = 10, lease: String = "", ci: String = "",
+                 pr: Int? = nil, home: String = "") -> Job {
             Job(id: "job-\(n)", title: "Same title", issue: "DEV-1", repo: repo, phase: phase,
-                hold: "", home: home, lease: lease, ci: "", pr: nil, round: nil, prURL: nil,
+                hold: "", home: home, lease: lease, ci: ci, pr: pr, round: nil, prURL: nil,
                 issueURL: nil, record: nil, live: live, drift: nil,
                 identity: key.map { "\($0)-\(n)" }, updatedAt: time)
         }
@@ -69,15 +100,15 @@ struct ModelTests {
         }
         let current = host("main", [job(1, "merged", live: true, repo: "demo")])
         let same = host("second", current.jobs)
-        let home = host("studio", [job(1, "review", live: true, home: "studio", lease: "free")])
-        let away = host("laptop", [job(1, "review", live: true, home: "studio", lease: "remote")])
+        let home = host("studio", [job(1, "review", live: true, lease: "free", home: "studio")])
+        let away = host("laptop", [job(1, "review", live: true, lease: "remote", home: "studio")])
         for order in [[home, away], [away, home]] {
             let grouped = Item.combined(order)
             precondition(grouped.count == 1 && grouped[0].mac.id == "studio")
             precondition(grouped[0].leaseReadings.map(\.state) == ["remote", "free"])
             precondition(Item.combined(order, disconnected: ["studio"]).first?.mac.id == "laptop")
         }
-        var owned = job(1, "review", live: true, home: "studio", lease: "other")
+        var owned = job(1, "review", live: true, lease: "other", home: "studio")
         owned.leaseHost = "studio"
         let firstOwner = host("studio", [owned])
         owned.leaseHost = "laptop"
@@ -103,6 +134,34 @@ struct ModelTests {
             precondition(Item.combined(order, disconnected: ["main"]).map(\.mac.id) == ["peer"])
             precondition(Item.combined(order).count == 2)
         }
+
+        // One active job read from its home and from another Mac. Prefer
+        // complete evidence regardless of which Mac sorts or responds first.
+        func shared(_ lease: String, _ ci: String = "", _ phase: String = "approve") -> Job {
+            job(1, phase, live: true, repo: "demo", lease: lease, ci: ci, pr: 42, home: "mini")
+        }
+        let free = host("z", [shared("free", "pass")])
+        let remote = host("a", [shared("remote")])
+        for order in [[remote, free], [free, remote]] {
+            let merged = Item.combined(order)
+            precondition(merged.count == 1 && merged[0].mac.id == "z")
+            precondition(merged[0].lane == .waiting && merged[0].activityLabel == "No active lease")
+        }
+        let unclaimed = host("z", [shared("free", "", "spec")])
+        let remoteSpec = host("a", [shared("remote", "", "spec")])
+        precondition(Item.combined([unclaimed, remoteSpec]).map(\.lane) == [.waiting])
+        let broken = host("z", [shared("free", "fail")])
+        precondition(Item.combined([remote, broken]).map(\.lane) == [.needs])
+        precondition(Item.combined([remote, broken]).first?.job?.ci == "fail")
+        for conflict in [shared("remote", "fail"), shared("other"), shared("stale"),
+                         shared("remote", "", "spec")] {
+            precondition(Item.combined([free, host("b", [conflict])]).count == 2)
+        }
+        let partial = host("b", [shared("remote", "fail")])
+        precondition(Item.combined([host("a", [shared("free")]), partial]).count == 2)
+        precondition(Item.combined([host("b", [shared("", "", "pr-open")])])[0].lane == .waiting)
+        precondition(Item.combined([host("b", [shared("other")])])[0].activityLabel == "No linked agent")
+        precondition(Item.combined([host("b", [job(1, "spec", lease: "free")])])[0].lane == .unknown)
 
         let agents = [true, false].map { linked in
             Agent(id: linked ? "w2:p1" : "w2:p2", name: "helper", kind: "Codex", status: "blocked",

@@ -18,12 +18,16 @@ struct Job: Decodable, Identifiable {
     var heading: String { title.isEmpty ? id : title }
     var phaseName: String { phase == "pr-open" ? "PR open" : phase.capitalized }
 
-    func agrees(with other: Job) -> Bool {
-        // A free job is reported as remote from outside its home Mac.
-        let sameLease = lease == other.lease || (!home.isEmpty && Set([lease, other.lease]) == ["free", "remote"])
+    // One whole record must cover all evidence from the other copy. This is
+    // asymmetric: missing checks must never displace a reported CI failure.
+    func covers(_ other: Job, bothOnline: Bool) -> Bool {
+        let fresh = bothOnline && live && other.live
+        let remoteView = fresh && !home.isEmpty && lease == "free" && other.lease == "remote"
+        let noChecks = fresh && pr != nil && other.ci.isEmpty && (other.checks ?? []).isEmpty
+            && (other.moreChecks ?? 0) == 0 && !ci.isEmpty
         return phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
-        ci == other.ci && pr == other.pr && sameLease && drift == other.drift &&
-        reasons == other.reasons
+            (ci == other.ci || noChecks) && pr == other.pr && (lease == other.lease || remoteView) &&
+            drift == other.drift && reasons.filter { !noChecks || $0 != .failedChecks } == other.reasons
     }
 }
 
@@ -210,12 +214,14 @@ struct Item: Identifiable {
                     LeaseReading(mac: $0.name, state: $0.job.lease, owner: $0.job.leaseHost ?? "")
                 }
             }
-            guard let first = best.min(by: {
-                ($0.job.lease == "free" ? 0 : 1, $0.host) < ($1.job.lease == "free" ? 0 : 1, $1.host)
-            }) else { continue }
             let owners = Set(best.compactMap { $0.job.leaseHost }.filter { !$0.isEmpty })
-            let agree = owners.count <= 1 && best.allSatisfy { $0.job.agrees(with: first.job) }
-            let keep = agree ? [first.host] : best.map(\.host)
+            let complete = best.sorted { $0.host < $1.host }.first { candidate in
+                owners.count <= 1 && best.allSatisfy { other in
+                    candidate.job.covers(other.job, bothOnline: !disconnected.contains(candidate.host)
+                        && !disconnected.contains(other.host))
+                }
+            }
+            let keep = complete.map { [$0.host] } ?? best.map(\.host)
             for copy in copies where !keep.contains(copy.host) {
                 hidden[copy.host, default: []].insert(copy.job.id)
                 others[key, default: []].append(copy.name)
@@ -261,50 +267,6 @@ struct AgentReference: Codable, Hashable {
             item.isAgent && item.agent?.id == pane && item.agent?.proof == proof
                 && item.agent?.controlReady == true && item.agent?.job == nil
         }
-    }
-}
-
-struct PendingLaunch: Hashable {
-    let target: String
-    let runtime: String
-    let project: String
-
-    private var key: String { "pending.\(target).\(runtime).\(project)" }
-
-    func pendingID(in defaults: UserDefaults = .standard) -> String? {
-        defaults.string(forKey: key)
-    }
-
-    static func projects(on target: String, runtime: String, in defaults: UserDefaults = .standard) -> [String] {
-        let prefix = "pending.\(target).\(runtime)."
-        return defaults.dictionaryRepresentation().keys.compactMap { key in
-            guard key.hasPrefix(prefix), defaults.string(forKey: key) != nil else { return nil }
-            let project = String(key.dropFirst(prefix.count))
-            return project.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,39}/) == nil ? nil : project
-        }
-    }
-
-    // A stale confirmation dialog must never replace a newer pending launch.
-    func replace(_ expected: String, in defaults: UserDefaults = .standard) -> String? {
-        guard pendingID(in: defaults) == expected else { return nil }
-        return create(in: defaults)
-    }
-
-    func begin(in defaults: UserDefaults = .standard) -> String {
-        if let pending = defaults.string(forKey: key) { return pending }
-        return create(in: defaults)
-    }
-
-    private func create(in defaults: UserDefaults) -> String {
-        let nonce = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
-        defaults.set(nonce, forKey: key)
-        return nonce
-    }
-
-    func finish(_ nonce: String, reply: [String: String], in defaults: UserDefaults = .standard) {
-        guard reply["error"] == nil, reply["taskUnconfirmed"] == nil, reply["confirmedLaunch"] == nonce,
-              defaults.string(forKey: key) == nonce else { return }
-        defaults.removeObject(forKey: key)
     }
 }
 

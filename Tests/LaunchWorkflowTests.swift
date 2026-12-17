@@ -1,0 +1,89 @@
+import Foundation
+
+@main @MainActor
+struct LaunchWorkflowTests {
+    static let account = String(repeating: "a", count: 64)
+
+    static func sample(_ id: String, _ project: String, state: String = "idle",
+                       name: String = "sample", proof: String = "proof") -> Mac {
+        let agent = Agent(id: "w1:p1", name: name, kind: "codex", status: state, workspace: name,
+                          proof: proof, job: nil, focused: false, controlReady: true, changeSequence: 1,
+                          launchPending: false, interactiveReady: state == "idle")
+        return Mac(id: id, host: "Sample", chip: "", link: "", source: "offline", ram: 0, free: nil,
+                   jobs: [], agents: [agent], projects: [project], herdrError: nil, recordError: false,
+                   probeVersion: 1, capabilities: ["agentControls"], checkouts: [project: "original"],
+                   accountID: id.isEmpty ? account : String(repeating: "b", count: 64))
+    }
+
+    static func main() async throws {
+        let suite = "test.launch.workflow." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("123456abcdef", forKey: "pending.laptop.claude.removed")
+        let fleet = Fleet()
+        fleet.launches = LaunchStore(defaults: defaults)
+        let local = sample("", "catalog")
+        let laptop = sample("laptop", "payments")
+        fleet.targets = ["", "laptop"]
+        fleet.machines = ["": local, "laptop": laptop]
+        fleet.updated = ["": Date(), "laptop": Date()]
+        fleet.scope = "laptop"
+        fleet.scope = nil
+        fleet.selection = "laptop/agent/w1:p1"
+        precondition(fleet.preferredLaunchTarget() == "laptop")
+        fleet.errors["laptop"] = "Offline"
+        precondition(fleet.preferredLaunchTarget() == nil)
+        fleet.errors["laptop"] = nil
+        precondition(fleet.launches.records.first?.launch.runtime == "claude")
+        let a = LaunchDestination(local, project: "catalog", runtime: "codex")!
+        let b = LaunchDestination(laptop, project: "payments", runtime: "codex")!
+        let c = LaunchDestination(laptop, project: "payments", runtime: "claude")!
+        let task = "Run the catalog migration only on Studio."
+        fleet.launches.edit(task, at: a)
+        var requests = [[String]]()
+        fleet.transport = { action, address, account in
+            guard let args = action.input else { throw Failure("No polling in fixture") }
+            precondition(address == "laptop" && account == laptop.accountID)
+            requests.append(args)
+            return try JSONEncoder().encode(["outcome": "rejected", "launchID": args[3], "error": "Moved"])
+        }
+        precondition(!fleet.submit(a, current: b, displayed: task))
+        precondition(!fleet.submit(b, current: b, displayed: task))
+        precondition(fleet.launches.drafts[b] == nil && fleet.launches.drafts[a] == task && requests.isEmpty)
+        precondition(fleet.launches.move(from: a, to: b))
+        precondition(!fleet.submit(b, current: c, displayed: task))
+        fleet.machines["laptop"]?.checkouts = ["payments": "moved"]
+        precondition(!fleet.submit(b, current: b, displayed: task))
+        fleet.machines["laptop"] = laptop
+        precondition(fleet.submit(b, current: b, displayed: task))
+        precondition(!fleet.submit(b, current: b, displayed: task))
+        let first = fleet.launches.active(b.launch)!
+        while !fleet.acting.isEmpty || !fleet.loading.isEmpty { await Task.yield() }
+        precondition(requests == [["start", "codex", "payments", first.id, "Sample", "original", task]])
+        precondition(fleet.launches.active(b.launch) == nil && fleet.launches.drafts[b] == task)
+
+        fleet.errors["laptop"] = nil
+        let second = fleet.launches.begin(b)!
+        fleet.receiveLaunch(LaunchRequest(record: first, destination: b),
+                            reply: ["launchID": first.id, "outcome": "rejected", "error": "late"], from: laptop)
+        precondition(fleet.launches.active(b.launch) == second)
+        let ref = AgentReference(pane: "w1:p1", proof: "proof")
+        let found = ["launchID": second.id, "confirmedLaunch": second.id, "outcome": "existing",
+                     "pane": ref.pane, "proof": ref.proof]
+        let ready = sample("laptop", "payments", name: second.name)
+        fleet.machines["laptop"] = ready
+        fleet.receiveLaunch(LaunchRequest(record: second), reply: found, from: ready)
+        precondition(fleet.launches.checks[second.id] == ref)
+        fleet.machines["laptop"] = sample("laptop", "payments", state: "blocked", name: second.name)
+        fleet.checkLaunch(second, opening: ref)
+        fleet.receiveLaunch(LaunchRequest(record: second, opening: ref), reply: found, from: ready)
+        precondition(fleet.launches.active(b.launch) == second && requests.count == 1)
+        precondition(fleet.launches.submitted[second.id] == task)
+        fleet.launches.setAside(second)
+        precondition(fleet.launches.active(b.launch) == nil)
+        precondition(LaunchStore(defaults: defaults).records.contains { $0.id == second.id })
+        fleet.launches.forget("laptop")
+        precondition(fleet.launches.submitted.isEmpty && fleet.launches.checks.isEmpty)
+        print("Launch target, intercepted submit, rejection, late reply and blocked recovery passed")
+    }
+}

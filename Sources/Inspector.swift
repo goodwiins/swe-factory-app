@@ -68,7 +68,7 @@ struct ItemRow: View {
                         Text(agent.kind).lineLimit(1).foregroundStyle(.secondary)
                         if agent.status != job.phase { Status(value: agent.status) }
                     } else if !item.offline && !job.finished {
-                        Text("Unknown activity").foregroundStyle(.secondary)
+                        Text(item.activityLabel).foregroundStyle(.secondary)
                     }
                 }
             }.font(.callout).lineLimit(1)

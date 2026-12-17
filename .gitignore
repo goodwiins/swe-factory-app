@@ -4,3 +4,8 @@ __pycache__/
 *.pyc
 .env
 .env.*
+
+Web/node_modules/
+Web/dist/
+Web/public/*.png
+Web/test-results/

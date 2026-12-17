@@ -122,9 +122,30 @@ def hardware():
                 free=int(free[1]) if free else None, link=link)
 
 
+def dashboard_owned(local, port):
+    # Without root, lsof cannot see another user's sockets. Trust the dashboard
+    # only when this user owns the server end of this very connection, so a
+    # listener that takes the port later cannot answer. No answer from lsof
+    # counts as untrusted, like no dashboard.
+    out = metric("/usr/sbin/lsof", "-nP", "-iTCP@127.0.0.1:" + str(local), "-sTCP:ESTABLISHED", "-Fun")
+    server = "n127.0.0.1:{}->127.0.0.1:{}".format(port, local)
+    uid = None
+    for line in out.splitlines():
+        if line.startswith("p"):
+            uid = None
+        elif line.startswith("u"):
+            uid = line[1:]
+        elif line == server and uid == str(os.getuid()):
+            return True
+    return False
+
+
 def dashboard_json(path, port):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
     try:
+        conn.connect()
+        if not dashboard_owned(conn.sock.getsockname()[1], port):
+            return None
         conn.request("GET", path)
         response = conn.getresponse()
         if response.status != 200 or not response.getheader("X-Factory-UI-Version"):
@@ -268,11 +289,48 @@ def job_row(row, source):
                 live=source == "live" and row.get("live") is True, lease=text(row.get("lease_state")))
 
 
+def herdr_socket():
+    # Resolve once per invocation the same way for inventory, input and attachment.
+    if os.getenv("HERDR_SOCKET_PATH"):
+        return os.environ["HERDR_SOCKET_PATH"]
+    # HERDR_CONFIG_PATH changes the TOML file only, not the socket directory.
+    config = os.getenv("XDG_CONFIG_HOME")
+    folder = (Path(config) if config and os.path.isabs(config) else Path.home() / ".config") / "herdr"
+    session = os.getenv("HERDR_SESSION")
+    if session:
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", session):
+            raise RuntimeError("Invalid Herdr session.")
+        folder = folder / "sessions" / session
+    return str(folder / "herdr.sock")
+
+
+def agent_input(action, pane, value, timeout):
+    # Herdr's CLI takes text as a positional argument. Send the same API request
+    # directly so task text and user-entered names never enter a process listing.
+    field = "text" if action == "prompt" else "name"
+    request = dict(id="factory-input", method="agent." + action, params={"target": pane, field: value})
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(timeout)
+        conn.connect(herdr_socket())
+        conn.sendall(json.dumps(request).encode() + b"\n")
+        with conn.makefile("rb") as stream:
+            raw = stream.readline(CAP + 1)
+        doc = json.loads(raw) if len(raw) <= CAP and raw.endswith(b"\n") else None
+    if isinstance(doc, dict) and doc.get("id") == request["id"] and not doc.get("error"):
+        result = doc.get("result")
+        if isinstance(result, dict) and isinstance(result.get("agent"), dict) and result["agent"].get("pane_id") == pane:
+            return result
+    raise RuntimeError("Herdr did not confirm the request.")
+
+
 def herdr(*args, timeout=4):
     if not HERDR:
         raise RuntimeError("Herdr is not installed.")
     try:
+        if args[:2] in (("agent", "prompt"), ("agent", "rename")):
+            return agent_input(*args[1:], timeout=timeout)
         out = subprocess.run([HERDR, *args], timeout=timeout, stdin=subprocess.DEVNULL,
+                             env=dict(os.environ, HERDR_SOCKET_PATH=herdr_socket()),
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
         doc = json.loads(out.stdout) if len(out.stdout) <= 4 * CAP else {}
         if isinstance(doc, dict) and isinstance(doc.get("result"), dict) and not doc.get("error"):
@@ -374,7 +432,7 @@ def agent_identity(agent):
 
 def agent_turn(agent):
     return (agent.get("agent_status"), agent.get("state_change_seq"),
-            agent.get("launch_pending", False), agent.get("interactive_ready") is True)
+            agent.get("launch_pending", False), agent.get("interactive_ready", False))
 
 
 def projects():
@@ -487,6 +545,7 @@ def attach(host, pane, proof):
         raise RuntimeError("Herdr attachment requires a live terminal.")
     try:
         os.write(1, b"\x1efactory-pty-v1:" + proof.encode("ascii") + b"\x1f")
+        os.environ["HERDR_SOCKET_PATH"] = herdr_socket()
         os.execv(HERDR, [HERDR, "terminal", "attach", agent["terminal"]])
     except OSError:
         raise RuntimeError("Could not open the Herdr client.") from None
@@ -497,6 +556,14 @@ def prompt_text(value):
             or any(ord(char) < 32 and char not in "\n\t" or ord(char) == 127 for char in value)):
         raise RuntimeError("Enter a task of 1–8192 UTF-8 bytes without terminal control characters.")
     return value
+
+
+class DeliveryUnknown(RuntimeError):
+    """A request may already have reached Herdr."""
+
+
+class RejectedLaunch(RuntimeError):
+    """No matching launch and no create call, verified under the launch lock."""
 
 
 def control(action, host, pane, proof, expected_state, sequence, value, *, launch=None):
@@ -517,8 +584,11 @@ def control(action, host, pane, proof, expected_state, sequence, value, *, launc
         args, message = ("rename", pane, value), "Agent renamed in Herdr."
     else:
         raise RuntimeError("Action is unavailable for this agent, or the name is invalid.")
-    herdr("agent", *args)
-    return {"message": message}
+    try:
+        herdr("agent", *args)
+    except RuntimeError as exc:
+        raise DeliveryUnknown("Delivery unconfirmed. Check Herdr before trying again.") from exc
+    return {"message": message, "outcome": "delivered"}
 
 
 def start(kind, project, nonce, *, host=None, initial="", recover=False, checkout=None):
@@ -530,6 +600,8 @@ def start(kind, project, nonce, *, host=None, initial="", recover=False, checkou
         raise RuntimeError("Factory ownership could not be checked on this Mac.")
     if kind not in ("codex", "claude"):
         raise RuntimeError("Choose Codex or Claude Code.")
+    if not REPO.fullmatch(project) or (not recover and checkout is None and project not in projects()):
+        raise RuntimeError("This Factory project is unavailable on this Mac.")
     if recover and initial:
         raise RuntimeError("A launch check cannot send a task.")
     if not re.fullmatch(r"[a-f0-9]{12}", nonce):
@@ -562,8 +634,6 @@ def launch_ready(agent, kind):
 
 def start_locked(kind, project, nonce, host, initial, recover, checkout):
     name = "desk-" + kind + "-" + nonce
-    if not recover and project not in projects():
-        raise RuntimeError("This Factory project is unavailable on this Mac. Refresh and choose a project.")
     agents = herdr("agent", "list").get("agents")
     spaces = herdr("workspace", "list").get("workspaces")
     if not isinstance(agents, list) or not isinstance(spaces, list):
@@ -585,8 +655,10 @@ def start_locked(kind, project, nonce, host, initial, recover, checkout):
     if recover:
         return {"error": "No matching workspace found. Check Herdr before starting another agent."}
     cwd = projects().get(project)
-    if not cwd or (checkout is not None and checkout_id(cwd) != checkout):
-        raise RuntimeError("Factory checkout changed. Refresh and choose the project again.")
+    if not cwd:
+        raise RejectedLaunch("This Factory project is unavailable on this Mac. Refresh and choose a project.")
+    if checkout is not None and checkout_id(cwd) != checkout:
+        raise RejectedLaunch("Factory checkout changed. Refresh and choose the project again.")
     try:
         created = herdr("workspace", "create", "--label", name, "--cwd", cwd, "--no-focus")
         root_pane = created.get("root_pane")
@@ -629,12 +701,32 @@ def input_action():
         raise RuntimeError("Invalid action payload.") from None
     if len(args) == 4 and args[0] == "focus":
         return focus(*args[1:])
-    if len(args) == 7 and args[0] == "start":
-        return start(*args[1:4], host=args[4], checkout=args[5], initial=args[6])
-    if len(args) == 5 and args[0] == "recover":
-        return start(*args[1:4], host=args[4], recover=True)
+    if (len(args) == 7 and args[0] == "start") or (len(args) == 5 and args[0] == "recover"):
+        recover = args[0] == "recover"
+        nonce = args[3]
+        try:
+            result = start(*args[1:4], host=args[4], recover=recover,
+                           checkout=None if recover else args[5], initial="" if recover else args[6])
+        except RejectedLaunch as error:
+            return dict(outcome="rejected", launchID=nonce, error=str(error))
+        except RuntimeError as error:
+            return dict(outcome="uncertain", launchID=nonce, error=str(error))
+        if result.get("confirmedLaunch") != nonce:
+            outcome = "uncertain"
+        elif "taskUnconfirmed" in result:
+            outcome = "taskUnconfirmed"
+        elif "pane" in result:
+            outcome = "existing"
+        else:
+            outcome = "created"
+        return dict(result, launchID=nonce, outcome=outcome)
     if len(args) == 7 and args[0] in ("prompt", "interrupt", "rename"):
-        return control(*args)
+        try:
+            return control(*args)
+        except DeliveryUnknown as error:
+            return dict(outcome="uncertain", error=str(error))
+        except RuntimeError as error:
+            return dict(outcome="rejected", error=str(error))
     raise RuntimeError("Unknown action.")
 
 

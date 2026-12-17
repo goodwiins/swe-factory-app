@@ -54,15 +54,14 @@ struct FactoryWindow: View {
                 .help(fleet.agentAlertsEnabled ? "Turn off independent agent alerts" :
                         "Notify when an independent agent finishes or needs input")
             }
-            Button("New Agent", systemImage: "plus") { begin(fleet.scope ?? fleet.available.first ?? "") }
+            Button("New Agent", systemImage: "plus") { begin(fleet.preferredLaunchTarget()) }
                 .keyboardShortcut("n")
-                .disabled(fleet.available.isEmpty || (fleet.scope.map { !fleet.available.contains($0) } ?? false))
                 .help("New Herdr agent (⌘N)")
         }
         .labeledContentStyle(FactStyle())
         .sheet(isPresented: $add) { connectionSheet }
         .sheet(item: $launch) { target in
-            NewAgentSheet(destination: target.id).environmentObject(fleet)
+            NewAgentSheet(destination: target.target).environmentObject(fleet)
         }
     }
 
@@ -228,9 +227,8 @@ struct FactoryWindow: View {
         }
     }
 
-    private func begin(_ target: String) {
-        guard fleet.available.contains(target) else { return }
-        launch = LaunchTarget(id: target)
+    private func begin(_ target: String?) {
+        launch = LaunchTarget(target: target)
     }
 
     private func machine(_ id: String) -> some View {
@@ -378,141 +376,8 @@ struct AlternateConnection: View {
 }
 
 private struct LaunchTarget: Identifiable {
-    let id: String
-}
-
-struct NewAgentSheet: View {
-    @EnvironmentObject var fleet: Fleet
-    @Environment(\.dismiss) private var dismiss
-    @WindowState var destination: String
-    @WindowState private var runtime = "codex"
-    @WindowState private var project: String?
-    @WindowState private var initialTask = ""
-    @WindowState private var selectedCheckout: String?
-    @WindowState private var confirmAnother = false
-    @WindowState private var replacing: String?
-
-    private var task: String { initialTask.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : initialTask }
-    private var controlsAvailable: Bool { fleet.machines[destination]?.supports("agentControls") == true }
-    private var projects: [String] {
-        let pending = PendingLaunch.projects(on: destination, runtime: runtime)
-        return Set((fleet.machines[destination]?.projects ?? []) + pending).sorted()
-    }
-    private var selectedProject: String? { project.flatMap { projects.contains($0) ? $0 : nil } }
-    private var launch: PendingLaunch? {
-        selectedProject.map { PendingLaunch(target: destination, runtime: runtime, project: $0) }
-    }
-    private var checkout: String? { selectedProject.flatMap { fleet.machines[destination]?.checkouts?[$0] } }
-    private var ready: Bool { controlsAvailable && fleet.available.contains(destination) }
-
-    private func start(replacing nonce: String? = nil) {
-        guard let launch, let checkout, checkout == selectedCheckout,
-              fleet.start(launch, checkout: checkout, initial: nonce == nil ? task : "", replacing: nonce) else { return }
-        fleet.scope = destination
-        fleet.select(.agents)
-        dismiss()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label("New Herdr agent", systemImage: "terminal").font(.title2.bold())
-            Picker("Mac", selection: $destination) {
-                ForEach(fleet.targets, id: \.self) { id in Text(fleet.label(id)).tag(id) }
-            }.onChange(of: destination, initial: true) {
-                project = projects.count == 1 ? projects.first : nil
-                selectedCheckout = checkout
-            }
-            if projects.isEmpty {
-                HStack {
-                    Label("No Factory projects available on \(fleet.label(destination)).", systemImage: "folder.badge.questionmark")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Refresh") { fleet.refresh(only: destination) }
-                        .disabled(fleet.loading.contains(destination))
-                }
-            } else {
-                Picker("Factory project", selection: $project) {
-                    Text("Choose a project").tag(nil as String?)
-                    ForEach(projects, id: \.self) { name in
-                        let pending = PendingLaunch(target: destination, runtime: runtime, project: name)
-                        Text(pending.pendingID() == nil ? name : name + " · Check launch").tag(Optional(name))
-                    }
-                }.onChange(of: project) { selectedCheckout = checkout }
-            }
-            Picker("Agent", selection: $runtime) {
-                Text("Codex").tag("codex")
-                Text("Claude Code").tag("claude")
-            }.pickerStyle(.segmented)
-            if let launch, let nonce = launch.pendingID() {
-                recovery(launch, nonce: nonce)
-            } else {
-                TextField("Initial task (optional)", text: $initialTask, axis: .vertical)
-                    .lineLimit(2...5).textFieldStyle(.roundedBorder)
-                Text("Opens a new Herdr workspace in the selected project on \(fleet.label(destination)). Factory leases stay unchanged.")
-                    .foregroundStyle(.secondary)
-            }
-            if selectedProject != nil && selectedCheckout != checkout {
-                Text("The Factory checkout changed. Choose the project again.").foregroundStyle(.orange)
-            }
-            if !controlsAvailable {
-                Text("Agent controls are unavailable. Refresh and check the Mac’s connection and Factory records.")
-                    .font(.callout).foregroundStyle(.orange)
-            }
-            if let selectedProject, fleet.machines.values.contains(where: { $0.jobs.contains { !$0.finished && $0.repo == selectedProject } }) {
-                Label("Active jobs use this repository. Check the job’s lease and worktree before editing.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                if let launch, let nonce = launch.pendingID() {
-                    Button("Start Another Agent…") {
-                        replacing = nonce
-                        confirmAnother = true
-                    }
-                    .disabled(!ready || checkout == nil || checkout != selectedCheckout)
-                    .confirmationDialog("Start another agent?", isPresented: $confirmAnother) {
-                        Button("Start Without a Task", role: .destructive) {
-                            if let replacing, replacing == nonce { start(replacing: replacing) }
-                        }
-                    } message: {
-                        Text("The previous agent may still be running. This replaces the saved launch ID and discards its draft. No task will be sent.")
-                    }
-                } else {
-                    Button(task.isEmpty ? "Start Agent" : "Start & Send Task") { start() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!ready || checkout == nil || checkout != selectedCheckout || initialTask.utf8.count > 8192)
-                }
-            }
-        }.padding(26).frame(width: 480)
-            .onChange(of: projects) { if selectedProject == nil { project = nil } }
-    }
-
-    private func recovery(_ launch: PendingLaunch, nonce: String) -> some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Previous launch unconfirmed", systemImage: "exclamationmark.triangle").font(.headline)
-                Text("desk-\(runtime)-\(nonce)").font(.callout.monospaced()).textSelection(.enabled)
-                Text("Checking only looks for the existing agent. It never sends a task.").foregroundStyle(.secondary)
-                if let draft = fleet.launchDrafts[nonce] {
-                    DisclosureGroup("First task saved in memory") {
-                        Text(verbatim: draft).textSelection(.enabled).lineLimit(5)
-                    }
-                }
-                if let notice = fleet.notice { Text(notice).font(.callout) }
-                HStack {
-                    Button("Check Previous Launch") { fleet.checkLaunch(launch, nonce: nonce) }
-                        .disabled(!ready)
-                    if let ref = fleet.launchChecks[nonce], let mac = fleet.machines[destination],
-                       ref.resolve(in: mac) != nil {
-                        Button("Open Existing Agent") {
-                            if fleet.openLaunch(launch, nonce: nonce) { dismiss() }
-                        }.buttonStyle(.borderedProminent).disabled(!ready || fleet.loading.contains(destination))
-                    }
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-        }
-    }
+    let id = UUID()
+    let target: String?
 }
 
 extension Fleet {

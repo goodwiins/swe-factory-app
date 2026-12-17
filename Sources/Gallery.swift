@@ -12,7 +12,7 @@ struct GalleryApp: App {
 
     init() {
         if CommandLine.arguments.contains("--recovery") {
-            UserDefaults.standard.register(defaults: ["pending..codex.example": "0123456789ab"])
+            UserDefaults.standard.register(defaults: ["pending..claude.example": "0123456789ab"])
         }
         let laptop = sample(remote)
         let alternate = try! AlternateRoute(primary: laptop, address: "macbook-vpn", peer: laptop.accountID)
@@ -41,7 +41,7 @@ struct GalleryApp: App {
             link: id.isEmpty ? "This Mac" : "Thunderbolt", source: "live", ram: 48 * 1024 * 1024 * 1024,
             free: 65, jobs: jobs, agents: id.isEmpty ? [] : [agent], projects: projects,
             herdrError: nil, recordError: false, probeVersion: 1, capabilities: ["agentControls", "terminalV1"],
-            checkouts: ["example": "sample", "search": "sample2"], accountID: String(repeating: "a", count: 64))
+            checkouts: ["example": "afb12568", "search": "103464a8"], accountID: String(repeating: "a", count: 64))
     }
 
     var body: some Scene {
