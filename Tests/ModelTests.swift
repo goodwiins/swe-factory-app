@@ -23,9 +23,10 @@ struct ModelTests {
 
     static func reconciliation() {
         func job(_ n: Int, _ phase: String, live: Bool = false, repo: String = "",
-                 key: String? = "copy", time: Int? = 10) -> Job {
+                 key: String? = "copy", time: Int? = 10, lease: String = "", ci: String = "",
+                 pr: Int? = nil, home: String = "") -> Job {
             Job(id: "job-\(n)", title: "Same title", issue: "DEV-1", repo: repo, phase: phase,
-                hold: "", home: "", lease: "", ci: "", pr: nil, round: nil, prURL: nil,
+                hold: "", home: home, lease: lease, ci: ci, pr: pr, round: nil, prURL: nil,
                 issueURL: nil, record: nil, live: live, drift: nil,
                 identity: key.map { "\($0)-\(n)" }, updatedAt: time)
         }
@@ -71,6 +72,34 @@ struct ModelTests {
             precondition(Item.combined(order, disconnected: ["main"]).map(\.mac.id) == ["peer"])
             precondition(Item.combined(order).count == 2)
         }
+
+        // One active job read from its home and from another Mac. Prefer
+        // complete evidence regardless of which Mac sorts or responds first.
+        func shared(_ lease: String, _ ci: String = "", _ phase: String = "approve") -> Job {
+            job(1, phase, live: true, repo: "demo", lease: lease, ci: ci, pr: 42, home: "mini")
+        }
+        let free = host("z", [shared("free", "pass")])
+        let remote = host("a", [shared("remote")])
+        for order in [[remote, free], [free, remote]] {
+            let merged = Item.combined(order)
+            precondition(merged.count == 1 && merged[0].mac.id == "z")
+            precondition(merged[0].lane == .waiting && merged[0].activityLabel == "No active lease")
+        }
+        let unclaimed = host("z", [shared("free", "", "spec")])
+        let remoteSpec = host("a", [shared("remote", "", "spec")])
+        precondition(Item.combined([unclaimed, remoteSpec]).map(\.lane) == [.waiting])
+        let broken = host("z", [shared("free", "fail")])
+        precondition(Item.combined([remote, broken]).map(\.lane) == [.needs])
+        precondition(Item.combined([remote, broken]).first?.job?.ci == "fail")
+        for conflict in [shared("remote", "fail"), shared("other"), shared("stale"),
+                         shared("remote", "", "spec")] {
+            precondition(Item.combined([free, host("b", [conflict])]).count == 2)
+        }
+        let partial = host("b", [shared("remote", "fail")])
+        precondition(Item.combined([host("a", [shared("free")]), partial]).count == 2)
+        precondition(Item.combined([host("b", [shared("", "", "pr-open")])])[0].lane == .waiting)
+        precondition(Item.combined([host("b", [shared("other")])])[0].activityLabel == "No linked agent")
+        precondition(Item.combined([host("b", [job(1, "spec", lease: "free")])])[0].lane == .unknown)
 
         let agents = [true, false].map { linked in
             Agent(id: linked ? "w2:p1" : "w2:p2", name: "helper", kind: "Codex", status: "blocked",

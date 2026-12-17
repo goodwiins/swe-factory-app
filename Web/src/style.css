@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+:root {
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #142440;
+  background: #f5f7fb;
+  --muted: #60718a;
+  --line: #dce3ee;
+  --nav: #101e39;
+  --brand: #2459cd;
+}
+button, a, select { cursor: pointer; touch-action: manipulation }
+button, input, select { font: inherit }
+button, input, select, h2 { min-width: 0 }
+button, select { -webkit-tap-highlight-color: transparent }
+:focus-visible { outline: 3px solid #5692ff; outline-offset: 2px }
+svg { flex-shrink: 0; stroke-width: 1.9 }
+h1 { font-size: 1.85rem; font-weight: 680; letter-spacing: -.04em }
+h2 { font-weight: 630; letter-spacing: -.018em; line-height: 1.35 }
+h3 { font-size: .72rem; font-weight: 650; text-transform: uppercase; letter-spacing: .09em }
+p, .ticket, .worker, .machine, dialog { overflow-wrap: anywhere }
+p { color: var(--muted); font-size: .9rem }
+.green { color: #087854 }
+.red { color: #bc3342 }
+.blue { color: #215ccc }
+.amber { color: #a14f04 }
+.slate { color: #627086 }
+.violet { color: #6b53ae }
+.compact { display: none }
+.shell { display: grid; grid-template-columns: 226px minmax(0,1fr) }
+aside {
+  position: sticky; top: 0; height: 100dvh; padding: 22px 14px;
+  color: #c4d1e8; background: var(--nav); display: flex; flex-direction: column;
+}
+.brand { display: flex; align-items: center; gap: 9px; font-size: 1.17rem; font-weight: 625;
+  color: white; letter-spacing: -.028em; margin: 0 6px 34px }
+nav { display: grid; gap: 5px }
+nav button, .hosts button, .foot {
+  display: flex; align-items: center; width: 100%; gap: 11px;
+  border-radius: 9px; padding: 12px; font-size: .923rem; font-weight: 500;
+}
+nav button:hover, .hosts button:hover { background: #ffffff0e }
+nav button[aria-current] { background: #295bd3; color: white; font-weight: 600 }
+.count { font-variant-numeric: tabular-nums; font-size: .8rem; line-height: 20px;
+  padding-inline: 6px; background: #ffffff14; margin-left: auto; border-radius: 6px }
+nav button[aria-current] .count { background: #ffffff30 }
+nav button .attention { color: #ffcb82; background: #ffe4ad17 }
+.hosts { border-top: 1px solid #ffffff20; margin-top: 26px; padding-top: 25px; overflow-y: auto }
+.hosts h3 { margin: 0 12px 8px; color: #92a6c5 }
+.hosts button { font-size: .855rem; padding: 10px 12px }
+.hosts .ml-auto { color: #98afce; white-space: nowrap }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: #91a4c4; flex: none }
+.dot.green { background: #56dcb3; box-shadow: 0 0 0 3px #48e5b417 }
+.foot { color: #97abca; margin-top: auto; font-size: .82rem }
+main { padding: 28px clamp(20px,2.3vw,46px) 42px; min-width: 0; max-width: 1730px; width: 100%; margin: 0 auto }
+header, .connection, .toolbar, .search, .picker, .switch, .lane-label, .lane h2,
+.pr, .tags, .ticket-footer, .worker, dialog a { display: flex; align-items: center }
+header { gap: 12px; margin-bottom: 21px }
+.demo, .phase { font-size: .79rem; font-weight: 550; background: #eff3f9;
+  border-radius: 5px; padding: 2px 7px; color: #485c76 }
+.demo { background: #e5ebf6; white-space: nowrap }
+.connection { margin-left: auto; gap: 6px; font-weight: 550; font-size: .84rem }
+.icon { width: 35px; height: 35px; display: grid; place-items: center; color: var(--muted); border-radius: 7px }
+.icon:hover { color: var(--brand); background: #e9eef9 }
+.toolbar { gap: 10px; margin-bottom: 26px }
+.search, .picker, .switch, .unlock input {
+  height: 40px; border: 1px solid #d5deeb; background: white;
+  border-radius: 9px; color: var(--muted); box-shadow: 0 1px 2px #061c3c06;
+}
+.search { gap: 9px; padding-inline: 12px; max-width: 360px; flex: 1; min-width: 0; margin-right: auto }
+.search input { outline: none; flex: 1; width: 0; color: #192e4e; height: 100%; font-size: .925rem }
+.search input::placeholder { color: #6c7c94 }
+.search:focus-within { border-color: #6492f1; box-shadow: 0 0 0 3px #2e70df1b }
+.picker { position: relative; max-width: 33% }
+.picker svg { position: absolute; left: 12px; pointer-events: none }
+.picker svg:last-child { left: auto; right: 11px }
+.picker select { appearance: none; color: #2f425e; font-size: .88rem; font-weight: 550; height: 100%;
+  text-overflow: ellipsis; border-radius: inherit; padding-inline: 36px 32px }
+.switch { padding: 3px; gap: 2px; background: #eaf0f8 }
+.switch button { height: 100%; display: grid; place-items: center; width: 36px; border-radius: 6px }
+.switch button[aria-pressed=true] { color: var(--brand); box-shadow: 0 1px 3px #0d2c5b24; background: white }
+.warning { margin-bottom: 19px; background: #fff2dc; padding: 11px 15px; color: #884508; border-radius: 9px }
+.board { display: grid; grid-template-columns: repeat(4,minmax(225px,1fr)); gap: 16px;
+  overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 18px }
+.lane { scroll-snap-align: start; min-width: 0 }
+.lane h2 { gap: 9px; margin: 0 0 13px 2px; font-size: .936rem }
+.lane-label { gap: 7px; font-weight: 630 }
+.lane h2 > span + span { font-size: .78rem; font-variant-numeric: tabular-nums; border-radius: 6px;
+  background: #e7ecf4; color: #5c6e86; padding: 2px 7px }
+.ticket, .machine, .empty-col {
+  display: block; text-align: left; background: white; width: 100%; border: 1px solid var(--line);
+  border-radius: 13px; padding: 16px; color: var(--muted); margin-bottom: 12px;
+  box-shadow: 0 2px 4px #122d5005, 0 1px 2px #122d5004;
+}
+.ticket:hover { border-color: #93afea; box-shadow: 0 3px 12px #193e7c0d }
+.ticket:focus-visible { outline-offset: -3px }
+.ticket-id { font: 560 .77rem ui-monospace, monospace; color: #425875; min-width: 0; overflow-wrap: anywhere }
+.pr { gap: 3px; margin-left: auto; color: var(--brand); font-size: .8rem; font-weight: 550 }
+.ticket strong { display: block; font-size: 1.01rem; font-weight: 610; color: #172941; line-height: 1.4; margin: 11px 0 14px; letter-spacing: -.012em }
+.tags { gap: 5px 9px; font-size: .8rem; font-weight: 510; flex-wrap: wrap }
+.ticket-footer { margin-top: 16px; border-top: 1px solid #eaf0f7; padding-top: 12px; gap: 7px; font-size: .8rem }
+.empty-col { background: transparent; text-align: center; border-style: dashed; font-size: .87rem; box-shadow: none }
+.list .lane { margin-bottom: 25px }
+@media(min-width: 1080px) {
+  .list .ticket { display: grid; grid-template-columns: minmax(150px,1fr) 2fr 1.2fr minmax(130px,.85fr); gap: 15px; align-items: center; margin-bottom: 7px }
+  .list .ticket strong, .list .ticket-footer { margin: 0; padding: 0; border: 0 }
+}
+.machines { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,340px), 1fr)); gap: 16px; align-items: start }
+.machine { padding: 20px; color: #263c57 }
+.machine p { margin-top: 5px }
+.hardware { margin-top: 20px; font-size: .95rem; color: #3b5270 }
+.hardware meter { appearance: none; width: 100%; height: 7px; display: block; margin: 11px 0 8px; border-radius: 5px; background: #e8eef8 }
+.hardware meter::-webkit-meter-bar { height: 7px; border: 0; background: #e8eef8 }
+.hardware meter::-webkit-meter-optimum-value { background: #3a70de; border-radius: 5px }
+.hardware meter::-moz-meter-bar { background: #3a70de; border-radius: 5px }
+.worker { gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid #e7edf5; font-size: .94rem }
+.worker p { font-size: .82rem; margin-top: 2px }
+.status { text-transform: capitalize; font-size: .8rem; font-weight: 600; text-align: right }
+.empty, .unlock { display: flex; flex-direction: column; align-items: center; gap: 15px; padding: 12vh 12px; color: var(--muted) }
+.empty button, dialog a { color: var(--brand); font-weight: 570; font-size: .89rem; gap: 5px; padding-block: 12px }
+.unlock { max-width: 370px; margin-inline: auto; padding-inline: 22px; text-align: center }
+.unlock h1 { color: var(--nav) }
+.unlock input, .primary { padding: 0 14px; width: 100%; height: 46px; font-size: 16px }
+.primary { border-radius: 9px; color: white; background: var(--brand); font-weight: 600 }
+dialog { width: min(455px,94vw); border-radius: 18px; margin: auto; padding: 20px 26px 28px; color: inherit; max-height: 90dvh }
+dialog::backdrop { background: #071a3e65; backdrop-filter: blur(3px) }
+dialog h2 { font-size: 1.38rem; margin: 10px 0 }
+dialog .tags, dialog h3 { margin: 19px 0 9px }
+dialog p { margin-top: 6px }
+dialog a { margin-top: 15px }
+@media(max-width: 1199px) {
+  .shell { grid-template-columns: 200px minmax(0,1fr) }
+  aside { padding-inline: 9px }
+  nav button { padding-inline: 10px; gap: 8px }
+  .board { grid-template-columns: repeat(4, minmax(238px,1fr)) }
+}
+@media(max-width: 900px) {
+  .shell { display: block }
+  .wide { display: none }
+  .compact { display: inline }
+  aside { position: static; height: auto; padding: calc(10px + env(safe-area-inset-top)) 15px 10px }
+  .brand { font-size: 1.05rem; margin: 0 }
+  .brand img { width: 33px; height: 33px }
+  nav { z-index: 2; grid-template-columns: repeat(5,1fr); position: fixed; inset: auto 0 0; padding: 5px 6px calc(5px + env(safe-area-inset-bottom));
+    background: white; box-shadow: 0 -2px 12px #24386208; border-top: 1px solid var(--line) }
+  nav button { flex-direction: column; gap: 4px; padding: 8px 0 6px; position: relative;
+    color: #64738a; font-size: .73rem; white-space: nowrap }
+  nav button[aria-current] { color: var(--brand); background: #eef4ff }
+  .count { display: none }
+  nav button .attention { display: block; position: absolute; top: 1px; left: 54%; background: #af4b05;
+    font-size: .64rem; color: white; line-height: 15px; padding: 0 4px; border: 1px solid white; border-radius: 9px }
+  main { padding: 18px 16px calc(78px + env(safe-area-inset-bottom)) }
+  h1 { font-size: 1.55rem }
+  header { margin-bottom: 14px; gap: 7px }
+  .demo { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: 16px; background: #ffffff20; color: #e1ecff }
+  .toolbar { gap: 7px; margin-bottom: 21px }
+  .search, .picker, .switch { height: 44px }
+  .search { padding-inline: 10px; gap: 6px; max-width: none }
+  .search input { font-size: 16px }
+  .switch button { width: 37px }
+  .picker select { padding-inline: 11px 27px; font-size: .85rem }
+  .picker svg:first-child { display: none }
+  .picker svg:last-child { right: 8px }
+  .connection { font-size: .79rem }
+  .board { gap: 13px; grid-template-columns: repeat(4,min(78vw,285px)) }
+  .ticket { padding: 14px 16px }
+  .ticket-footer { margin-top: 13px; padding-top: 10px }
+  .ticket strong { margin: 8px 0 11px }
+  .lane h2 { font-size: .96rem; margin-bottom: 10px }
+  .machine { padding: 15px; margin-bottom: 0 }
+  .list .lane { margin-bottom: 22px }
+}
+@media(max-width: 365px) {
+  main { padding-inline: 11px }
+  .search svg { display: none }
+  .switch button { width: 32px }
+  nav button { font-size: .67rem }
+  .connection svg { display: none }
+}

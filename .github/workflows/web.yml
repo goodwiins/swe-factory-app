@@ -1,0 +1,25 @@
+name: Web monitor
+on:
+  pull_request:
+    paths: ['Web/**', 'Sources/**', 'Tools/Icon.swift', '.github/workflows/web.yml']
+  push:
+    branches: [main]
+    paths: ['Web/**', 'Sources/**', 'Tools/Icon.swift', '.github/workflows/web.yml']
+permissions:
+  contents: read
+jobs:
+  monitor:
+    name: Test private monitor
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: npm ci --prefix Web
+      - run: Web/build.sh
+      - run: /usr/bin/python3 -ISB Web/tests/server_test.py -v
+      - working-directory: Web
+        run: |
+          npx playwright install --only-shell chromium webkit
+          npm test

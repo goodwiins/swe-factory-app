@@ -7,6 +7,8 @@ Thunderbolt networking, Ethernet or Wi-Fi.
 
 **[Download SWE Factory for Apple silicon](https://github.com/goodwiins/swe-factory-app/releases/latest/download/SWE-Factory.dmg)** · [Release notes](https://github.com/goodwiins/swe-factory-app/releases/latest) · [Build status](https://github.com/goodwiins/swe-factory-app/actions/workflows/macos.yml)
 
+**[Open the web monitor guide](Web/README.md)** to follow jobs, agents and memory from a phone or tablet. This optional read-only companion runs on a host Mac and includes a local sample mode.
+
 ## Install and update
 
 1. Open the downloaded disk image on a Mac with macOS 14 or later. Drag **SWE Factory** to **Applications**, then eject the disk image.
