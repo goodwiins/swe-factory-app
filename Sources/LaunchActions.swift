@@ -9,7 +9,8 @@ struct LaunchRequest {
 extension Fleet {
     func preferredLaunchTarget() -> String? {
         if let scope { return available.contains(scope) ? scope : nil }
-        if let selection, let row = items.first(where: { $0.id == selection }) {
+        if let selection {
+            guard let row = items.first(where: { $0.id == selection }) else { return nil }
             return available.contains(row.mac.id) ? row.mac.id : nil
         }
         return available.count == 1 ? available.first : nil
@@ -95,6 +96,15 @@ extension Fleet {
             launches.feedback[id] = reply["error"] ?? "Launch unconfirmed. Check Herdr before retrying."
         }
         notice = (launches.feedback[id] ?? "") + " Open New Agent to review."
+    }
+
+    // A list refresh while a launch is in flight must not preselect a different
+    // agent. An explicit selection still takes precedence over the new agent.
+    func selectFirstIfNeeded(_ ids: [String]) {
+        guard !ids.contains(selection ?? "") else { return }
+        if page == .agents, let scope, selection == nil,
+           acting.contains(scope) || pendingReveal?.launch.target == scope { return }
+        selection = ids.first
     }
 
     func revealCreated(on mac: Mac) {
