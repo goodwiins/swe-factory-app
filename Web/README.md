@@ -56,13 +56,20 @@ The extra access key is the default. On a trusted single-user host, adding `--se
 
 ## Reading the board
 
+**Needs you** shows current owner decisions. Open a policy or defect question
+in Linear and choose **Reply** under Factory’s question once. You can also use
+the interactive Claude Code dialog on the job’s Mac. Factory handles confirmation
+and label cleanup. The monitor drops the link when the connection goes stale
+or the answer is recorded. Sensitive decisions, extra grants and waivers stay
+in the owner’s terminal. [See the one-reply flow](../README.md#answer-a-decision-once).
+
 A live job with a free lease and no linked agent waits for work. An open PR can also be waiting without an agent. Missing or stale readings stay unconfirmed. In the combined queue, a home Mac can report a free lease while another Mac reports the same job as remote. When the verified identities and other evidence agree, the monitor keeps one complete record, preserving available CI failures. Differences in known checks, missing identity and conflicting phases can leave separate rows.
 
 ## What the monitor shares
 
 - The Swift reader uses the same snapshot command, SSH restrictions, 15-second polling schedule, backoff and shared-job reconciliation as the native app. A failed poll or a 45-second-old reading marks a Mac offline. A job may have a cached dashboard record while Herdr still reports a live worker.
 - The Python service binds only to loopback. It checks the host and request origin, checks the Serve user in remote mode and requires a session for the live event stream unless Serve identity mode is explicitly selected. Browser requests cannot choose a probe command, path or SSH target.
-- Clients see job titles, issue and PR references, check summaries, dependency IDs, agent names and states, hostnames and memory. Treat that information as private. The feed excludes raw records, decision text, control proofs, SSH destinations and terminal contents.
+- Clients see job titles, issue and PR references, decision status, confirmed question links, check summaries, dependency IDs, agent names and states, hostnames and memory. Treat that information as private. The feed excludes raw records, question and answer text, control proofs, SSH destinations and terminal contents.
 - Server-sent events update an open page. When disconnected, the page marks its in-memory readings stale. An offline reload shows only a reconnect screen. The service worker does not cache job data. This version has no background push notifications.
 
 ## Verify with sample data

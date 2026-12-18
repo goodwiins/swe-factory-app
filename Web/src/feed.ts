@@ -7,7 +7,7 @@ export type Host = {
 }
 export type Agent = {
   mac: string, name: string, runtime: string, status: string,
-  activity?: string, job?: string, attention: boolean
+  activity?: string, job?: string
 }
 export const lanes = ['Needs you', 'Working now', 'Waiting', 'Unconfirmed'] as const
 export type Lane = typeof lanes[number]
@@ -15,6 +15,7 @@ export type Job = {
   mac: string, id: string, title: string, issue: string, repo: string, phase: string,
   lane: Lane, activity: string, ci: string, reasons: string[], checks: string[], workers: string[],
   waits: string[], pr?: number, round?: string, prURL?: string, issueURL?: string, live: boolean
+  decisionGuide?: string, questionURL?: string
 }
 export type Snapshot = { demo: boolean, hosts: Host[], agents: Agent[], jobs: Job[] }
 

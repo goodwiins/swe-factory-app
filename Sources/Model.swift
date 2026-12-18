@@ -9,12 +9,13 @@ struct Job: Decodable, Identifiable {
     let drift: Bool?
     let identity: String?
     let updatedAt: Int?
+    var revision: Int?
     var maxRounds, age, cacheAge, heartbeat, moreChecks: Int?
     var leaseHost, escalation: String?
+    var ownerDecision: OwnerDecision?
     var dependencies: [JobDependency]?
     var checks: [CheckRun]?
     var finished: Bool { ["closed", "merged", "abandoned"].contains(phase) }
-    var needsHelp: Bool { !finished && !reasons.isEmpty }
     var heading: String { title.isEmpty ? id : title }
     var phaseName: String { phase == "pr-open" ? "PR open" : phase.capitalized }
 
@@ -25,7 +26,8 @@ struct Job: Decodable, Identifiable {
         let remoteView = fresh && !home.isEmpty && lease == "free" && other.lease == "remote"
         let noChecks = fresh && pr != nil && other.ci.isEmpty && (other.checks ?? []).isEmpty
             && (other.moreChecks ?? 0) == 0 && !ci.isEmpty
-        return phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
+        return (other.ownerDecision == nil || ownerDecision == other.ownerDecision) &&
+            phase == other.phase && round == other.round && home == other.home && hold == other.hold &&
             (ci == other.ci || noChecks) && pr == other.pr && (lease == other.lease || remoteView) &&
             drift == other.drift && reasons.filter { !noChecks || $0 != .failedChecks } == other.reasons
     }
@@ -130,7 +132,6 @@ struct Item: Identifiable {
     let job: Job?
     let agent: Agent?
     let isAgent: Bool
-    let separateAlert: Bool
     let otherCopies: [String]
     var offline = false
     var otherWorkers: [String] = []
@@ -141,7 +142,12 @@ struct Item: Identifiable {
     var pinned = false
     var snoozedUntil: Date?
     var id: String { mac.id + (isAgent ? "/agent/" + (agent?.id ?? "") : "/job/" + (job?.id ?? "")) }
-    var attention: Bool { ownerConflict || job?.needsHelp == true || agent?.status == "blocked" }
+    var decisionConflict = false
+    var decision: OwnerDecision? {
+        guard !offline, !ownerConflict, !decisionConflict, mac.source == "live" else { return nil }
+        return job?.currentDecision
+    }
+    var attention: Bool { !isAgent && decision?.needsOwner == true }
     var heading: String { isAgent ? agent?.heading ?? "" : job?.heading ?? "" }
     var search: String {
         [mac.name, job?.title, job?.id, job?.repo, job?.issue, job?.phase,
@@ -151,8 +157,7 @@ struct Item: Identifiable {
 
     func belongs(to section: SectionID) -> Bool {
         if isAgent {
-            return section == .agents || (section == .blocked && agent?.status == "blocked") ||
-                (section == .needs && separateAlert)
+            return section == .agents || (section == .blocked && agent?.status == "blocked")
         }
         guard let job else { return false }
         switch section {
@@ -164,8 +169,8 @@ struct Item: Identifiable {
         }
     }
 
-    static func combined(_ macs: [Mac], disconnected: Set<String> = []) -> [Item] {
-        let rows = reconciled(macs, disconnected: disconnected)
+    static func combined(_ macs: [Mac], disconnected: Set<String> = [], scope: String? = nil) -> [Item] {
+        let rows = reconciled(macs, disconnected: disconnected, scope: scope)
         return rows.map { row in
             var item = row
             item.offline = disconnected.contains(item.mac.id)
@@ -182,8 +187,9 @@ struct Item: Identifiable {
         }
     }
 
-    private static func reconciled(_ macs: [Mac], disconnected: Set<String>) -> [Item] {
-        guard macs.count > 1 else { return macs.flatMap(all) }
+    private static func reconciled(_ macs: [Mac], disconnected: Set<String>, scope: String?) -> [Item] {
+        let visible = macs.filter { scope == nil || $0.id == scope }
+        guard macs.count > 1 else { return visible.flatMap(all) }
         // The probe hashes the complete job identity. Never group by a label,
         // ticket, or repo alone. Recompute from snapshots on every refresh.
         typealias Copy = (host: String, name: String, job: Job)
@@ -197,6 +203,7 @@ struct Item: Identifiable {
         var hidden: [String: Set<String>] = [:]
         var others: [String: [String]] = [:]
         var readings: [String: [LeaseReading]] = [:]
+        var conflicts = Set<String>()
         for (key, copies) in groups where copies.count > 1 {
             let repos = Set(copies.map { $0.job.repo }.filter { !$0.isEmpty })
             guard repos.count <= 1 else { continue }
@@ -216,6 +223,21 @@ struct Item: Identifiable {
                 }
             }
             let owners = Set(best.compactMap { $0.job.leaseHost }.filter { !$0.isEmpty })
+            // A second dashboard may not have the receipt, but a different
+            // live phase, question or reply must withhold the call to action.
+            if let first = best.first(where: { $0.job.ownerDecision != nil })?.job, best.contains(where: { copy in
+                let peer = copy.job
+                // Only the home Mac may have a question receipt. A newer
+                // shared record elsewhere may already contain an answer.
+                if peer.ownerDecision == nil, let rev = first.revision, let newer = peer.revision, newer > rev {
+                    return true
+                }
+                return peer.phase != first.phase || peer.round != first.round || peer.pr != first.pr ||
+                    peer.home != first.home || peer.hold != first.hold ||
+                    (peer.ownerDecision != nil && peer.ownerDecision != first.ownerDecision)
+            }) { conflicts.insert(key) }
+            // Filtering to one Mac must preserve evidence that another Mac disagrees.
+            if scope != nil { continue }
             let complete = best.sorted { $0.host < $1.host }.first { candidate in
                 owners.count <= 1 && best.allSatisfy { other in
                     candidate.job.covers(other.job, bothOnline: !disconnected.contains(candidate.host)
@@ -228,7 +250,12 @@ struct Item: Identifiable {
                 others[key, default: []].append(copy.name)
             }
         }
-        return macs.flatMap { rows(for: $0, excluding: hidden[$0.id] ?? [], others: others, readings: readings) }
+        return visible.flatMap { rows(for: $0, excluding: hidden[$0.id] ?? [], others: others, readings: readings) }
+            .map { row in
+                var item = row
+                item.decisionConflict = conflicts.contains(row.job?.identity ?? "")
+                return item
+            }
     }
 
     static func all(_ mac: Mac) -> [Item] {
@@ -240,15 +267,14 @@ struct Item: Identifiable {
         let jobs = mac.jobs.compactMap { job -> Item? in
             guard !hidden.contains(job.id) else { return nil }
             return Item(mac: mac, job: job, agent: mac.agents.first { $0.job == job.id }, isAgent: false,
-                        separateAlert: false, otherCopies: others[job.identity ?? ""]?.sorted() ?? [],
+                        otherCopies: others[job.identity ?? ""]?.sorted() ?? [],
                         leaseReadings: readings[job.identity ?? ""] ?? [])
         }
         let agents = mac.agents.map { a in
-            // Keep focus proofs and blocked alerts on the Mac that owns the pane.
+            // Keep focus proofs on the Mac that owns the pane.
             let linked = mac.jobs.first { $0.id == a.job }
-            let represented = linked.map { !$0.finished && !hidden.contains($0.id) } ?? false
             return Item(mac: mac, job: linked, agent: a, isAgent: true,
-                        separateAlert: a.status == "blocked" && !represented, otherCopies: [],
+                        otherCopies: [],
                         leaseReadings: readings[linked?.identity ?? ""] ?? [])
         }
         return jobs + agents
@@ -273,7 +299,7 @@ struct AgentReference: Codable, Hashable {
 }
 
 enum Action: Sendable {
-    case snapshot, hardware, history(String), decision(String, String)
+    case snapshot, hardware, history(String), decision(String, String, String), question(String, String)
     case focus(host: String, pane: String, proof: String)
     case start(String, String, String, host: String, checkout: String, initial: String)
     case recover(String, String, String, host: String)
@@ -296,7 +322,8 @@ enum Action: Sendable {
         case .snapshot: ["snapshot"]
         case .hardware: ["hardware"]
         case .history(let job): ["history", job]
-        case .decision(let job, let kind): ["decision", job, kind]
+        case .decision(let job, let kind, let key): ["decision", job, kind, key]
+        case .question(let job, let key): ["question", job, key]
         case .focus, .start, .recover, .control: ["input"]
         }
     }
@@ -350,9 +377,12 @@ struct Probe {
         var args = action.arguments
         let validArguments: Bool
         switch action {
-        case .history(let id), .decision(let id, _):
+        case .question(let id, let key), .decision(let id, _, let key):
             validArguments = id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]{0,120}/) != nil
-                && (args.count == 2 || ["defect", "policy"].contains(args[2]))
+                && key.wholeMatch(of: /[0-9a-f]{64}/) != nil
+                && (args.count == 3 || ["defect", "policy"].contains(args[2]))
+        case .history(let id):
+            validArguments = id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]{0,120}/) != nil
         default:
             validArguments = args.allSatisfy { $0.wholeMatch(of: /[a-z0-9_][a-z0-9_-]{0,63}/) != nil }
         }

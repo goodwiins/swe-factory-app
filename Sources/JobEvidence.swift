@@ -2,14 +2,91 @@ import SwiftUI
 
 private typealias EvidenceState<Value> = SwiftUI.State<Value>
 
-extension Item {
-    var ownerGuidance: String {
-        if ownerConflict { return "The Macs disagree about the lease. Verify ownership in Factory before continuing." }
-        guard !offline, let job, job.live, job.lease != "stale",
-              let host = job.leaseHost, !host.isEmpty else {
-            return "Owner not verified. Check the job ID in Factory and continue in the owner session."
+extension Fleet {
+    func verifiedQuestion(for item: Item) async throws -> URL {
+        guard let job = item.job, let route = item.decision, route.isReply, let url = job.questionURL else {
+            throw Failure("No confirmed Factory question.")
         }
-        return "Lease reported on \(host). Use the job ID to continue in the Factory owner session."
+        let copy: OwnerDecision = try await evidence(.question(job.id, route.key), on: item.mac.id)
+        let current = reconciledItems(on: item.mac.id)
+        guard copy == route, current.contains(where: {
+            $0.id == item.id && $0.mac.accountID == item.mac.accountID && $0.mac.destination == item.mac.destination &&
+            $0.decision == route && $0.job?.questionURL == url
+        }) else {
+            throw Failure("The decision changed. Refresh the job to see the latest status.")
+        }
+        return url
+    }
+}
+
+extension Item {
+    var ownerGuidance: String? {
+        guard let job, !job.finished else { return nil }
+        if ownerConflict || decisionConflict { return "The Macs disagree. Decision links are paused until the readings agree." }
+        if !job.hold.isEmpty { return "On hold. No reply requested." }
+        guard job.phase == "escalated" || job.ownerDecision != nil else { return nil }
+        if offline || !job.live || mac.source != "live" { return "Last known status. Waiting for a live reading." }
+        if let decision { return decision.guidance }
+        if job.phase == "escalated" && !["POLICY", "DEFECT"].contains(job.escalation?.uppercased() ?? "") {
+            return "Sensitive or unclassified decisions can only be handled in the owner’s terminal on the job’s Mac."
+        }
+        return "Factory hasn’t confirmed a current question on this Mac."
+    }
+}
+
+private struct OwnerQuestion: View {
+    @EnvironmentObject var fleet: Fleet
+    @Environment(\.openURL) private var openURL
+    @EvidenceState private var checking = false
+    @EvidenceState private var problem: String?
+    @EvidenceState private var request: UUID?
+    let item: Item
+    let job: Job
+    let decision: OwnerDecision
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label(decision.label, systemImage: decision.needsOwner ? "person.crop.circle.badge.questionmark" :
+                (decision.state == "recorded" ? "checkmark.circle" : "clock"))
+                .font(.headline)
+            Text(decision.guidance).fixedSize(horizontal: false, vertical: true)
+            if decision.isReply {
+                Button {
+                    request = UUID()
+                } label: {
+                    Label(checking ? "Checking question…" : "Open Factory question in Linear", systemImage: "arrow.up.right.square")
+                }.buttonStyle(.borderedProminent).disabled(checking)
+                if let problem { Text(problem).font(.callout).foregroundStyle(.secondary) }
+                DisclosureGroup("Answer in Claude Code") {
+                    Text("On the job’s Mac, run /swe-factory answers in Claude Desktop’s Code tab or the interactive CLI. Answer the verified question there instead of replying twice.")
+                        .textSelection(.enabled).padding(.top, 5)
+                }.font(.callout)
+                if decision.state != "followUp" {
+                    Text("Extra grants and waivers require your own terminal.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if decision.isReply || decision.state == "dialog", let kind = job.escalation?.lowercased() {
+                DecisionView(host: item.mac.id, job: job.id, kind: kind, key: decision.key)
+            }
+            if decision.state == "terminal" || decision.state == "resolve" {
+                Text(job.id).font(.callout.monospaced()).textSelection(.enabled)
+            }
+        }
+        .task(id: request) {
+            guard request != nil else { return }
+            checking = true
+            problem = nil
+            defer { checking = false }
+            do {
+                let url = try await fleet.verifiedQuestion(for: item)
+                guard !Task.isCancelled else { return }
+                openURL(url) { accepted in
+                    if !accepted { problem = "Couldn’t open Linear." }
+                }
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
+            }
+        }
     }
 }
 
@@ -26,27 +103,18 @@ struct JobActivity: View {
                     Spacer()
                     Status(value: item.activity.rawValue)
                 }
-                if item.attention {
-                    Text(item.reasons.joined(separator: " · ")).foregroundStyle(.orange)
+                if let decision = item.decision {
+                    OwnerQuestion(item: item, job: job, decision: decision)
+                        .id([item.id, decision.key])
+                } else if let guidance = item.ownerGuidance {
+                    Text(guidance).foregroundStyle(.secondary)
                 }
-                if job.phase == "escalated" || !job.hold.isEmpty {
-                    Text(item.ownerGuidance).foregroundStyle(.secondary)
-                    HStack {
-                        Text(job.id).font(.callout.monospaced()).textSelection(.enabled)
-                        Spacer()
-                        Button("Copy Job ID") {
-                            let board = NSPasteboard.general
-                            board.clearContents()
-                            board.setString(job.id, forType: .string)
-                        }
-                    }
+                let details = item.attentionReasons.filter {
+                    if case .decision = $0 { return false }
+                    return $0 != .hold
                 }
-                if job.phase == "escalated" {
-                    if let kind = job.escalation?.lowercased(), ["defect", "policy"].contains(kind),
-                       !item.offline && item.mac.source != "offline" {
-                        DecisionView(host: item.mac.id, job: job.id, kind: kind)
-                            .id("\(kind)-\(job.round ?? 0)-\(job.updatedAt ?? 0)")
-                    }
+                if !details.isEmpty {
+                    Text(details.map(\.label).joined(separator: " · ")).foregroundStyle(.secondary)
                 }
                 ForEach(item.otherWorkers, id: \.self) { host in
                     Button("View working agent on \(fleet.label(host))") { fleet.reveal(job.id, on: host) }
@@ -204,11 +272,12 @@ private struct DecisionView: View {
     let host: String
     let job: String
     let kind: String
+    let key: String
     @EvidenceState private var expanded = false
     @EvidenceState private var explanation: String?
 
     var body: some View {
-        DisclosureGroup("Recorded decision on \(fleet.label(host))", isExpanded: $expanded) {
+        DisclosureGroup("View question on \(fleet.label(host))", isExpanded: $expanded) {
             if let explanation {
                 Text(verbatim: explanation).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
@@ -218,7 +287,7 @@ private struct DecisionView: View {
             explanation = nil
             guard expanded else { return }
             do {
-                let result: Decision = try await fleet.evidence(.decision(job, kind), on: host)
+                let result: Decision = try await fleet.evidence(.decision(job, kind, key), on: host)
                 guard result.id == job else { throw Failure("Decision does not match this job.") }
                 if !Task.isCancelled { explanation = result.explanation }
             } catch {

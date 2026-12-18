@@ -91,7 +91,7 @@ struct ModelTests {
             precondition(count(result, .needs) == 0 && result.allSatisfy { $0.mac.id.isEmpty })
             precondition(result.filter { $0.otherCopies == ["laptop"] }.count == 54)
         }
-        precondition(count(Item.all(laptop), .queue) == 54 && count(Item.all(laptop), .needs) == 19)
+        precondition(count(Item.all(laptop), .queue) == 54 && count(Item.all(laptop), .needs) == 0)
         precondition(Item.all(laptop).allSatisfy { $0.otherCopies.isEmpty })
         let old = host("old", [job(1, "blocked")])
         let newer = host("new", [job(1, "merged", time: 20)])
@@ -115,7 +115,7 @@ struct ModelTests {
         let secondOwner = host("laptop", [owned])
         for order in [[firstOwner, secondOwner], [secondOwner, firstOwner]] {
             let conflict = Item.combined(order)
-            precondition(conflict.count == 2 && conflict.allSatisfy { $0.ownerConflict && $0.belongs(to: .needs) })
+            precondition(conflict.count == 2 && conflict.allSatisfy { $0.ownerConflict && !$0.belongs(to: .needs) })
             precondition(Item.combined(order, disconnected: ["studio"]).allSatisfy { !$0.ownerConflict })
         }
         for order in [[current, same], [same, current]] {
@@ -151,7 +151,7 @@ struct ModelTests {
         let remoteSpec = host("a", [shared("remote", "", "spec")])
         precondition(Item.combined([unclaimed, remoteSpec]).map(\.lane) == [.waiting])
         let broken = host("z", [shared("free", "fail")])
-        precondition(Item.combined([remote, broken]).map(\.lane) == [.needs])
+        precondition(Item.combined([remote, broken]).map(\.lane) == [.waiting])
         precondition(Item.combined([remote, broken]).first?.job?.ci == "fail")
         for conflict in [shared("remote", "fail"), shared("other"), shared("stale"),
                          shared("remote", "", "spec")] {
@@ -171,9 +171,9 @@ struct ModelTests {
         let result = Item.combined([current, peer])
         precondition(count(result, .queue) == 0 && count(result, .agents) == 2 && count(result, .blocked) == 2)
         let alerts = result.filter { $0.belongs(to: .needs) }
-        precondition(alerts.count == 2 && alerts.allSatisfy { $0.isAgent && $0.mac.id == "peer" })
-        precondition(count(Item.all(peer), .needs) == 2)
-        precondition(count(Item.all(host("peer", current.jobs, agents)), .needs) == 2)
+        precondition(alerts.isEmpty)
+        precondition(count(Item.all(peer), .needs) == 0)
+        precondition(count(Item.all(host("peer", current.jobs, agents)), .needs) == 0)
 
         func agent(_ status: String, _ proof: String = "same") -> Agent {
             Agent(id: "w3:p1", name: "review", kind: "Codex", status: status, workspace: "review",
@@ -188,7 +188,7 @@ struct ModelTests {
         var b = host("b", [first], [agent("working")])
         let rows = Item.combined([a, b]).filter { $0.belongs(to: .queue) }
         precondition(rows.count == 2 && rows[0].otherWorkers == ["b"] && rows[0].lane == .working)
-        precondition(rows[1].lane == .needs && rows[1].reasons == ["Waiting on 1 job"])
+        precondition(rows[1].lane == .waiting && rows[1].reasons == ["Waiting on 1 job"])
         precondition(QueueFilter(activity: .working).apply(rows).map(\.job?.id) == [first.id])
         precondition(QueueFilter(repo: "reader", phase: "blocked").apply(rows).count == 1)
         precondition(QueueFilter(ci: "fail").apply(rows).isEmpty)
@@ -208,13 +208,13 @@ struct ModelTests {
         var done = host("b", [first], [agent("done")])
         done.trackActivity(since: b, now: t.addingTimeInterval(20))
         precondition(done.agents[0].observedSince != t)
-        precondition(JobEvent.changes(from: b, to: done).map(\.message) == ["Agent finished"])
+        precondition(JobEvent.changes(from: b, to: done).isEmpty)
         precondition(JobEvent.changes(from: done, to: done).isEmpty)
         precondition(JobEvent.changes(from: nil, to: done).isEmpty)
         precondition(JobEvent.changes(from: b, to: host("b", [first], [agent("done","replaced")])).isEmpty)
-        precondition(JobEvent.changes(from: b, to: host("b", [first], [agent("blocked")])).count == 1)
+        precondition(JobEvent.changes(from: b, to: host("b", [first], [agent("blocked")])).isEmpty)
         let escalation = host("b", [job(1, "escalated", live: true, repo: "demo")])
-        precondition(JobEvent.changes(from: b, to: escalation).map(\.message) == ["Decision needed"])
+        precondition(JobEvent.changes(from: b, to: escalation).isEmpty)
         precondition(JobEvent.changes(from: b, to: host("b", [job(1, "escalated", repo: "demo")])).isEmpty)
         precondition(JobEvent.changes(from: b, to: host("b", [job(1, "escalated", live: true, repo: "other")])).isEmpty)
     }
@@ -260,10 +260,13 @@ struct ModelTests {
         precondition((try? Probe.attachment(on: "work-laptop", host: "Sample", pane: "wA:p1; exit", proof: proof, script: probe)) == nil)
         for job in ["A", "GOO-1234", "demo_1.2", String(repeating: "x", count: 121)] {
             _ = try Probe.run(.history(job), on: "", script: probe)
-            _ = try Probe.run(.decision(job, "policy"), on: "", script: probe)
+            _ = try Probe.run(.decision(job, "policy", proof), on: "", script: probe)
+            _ = try Probe.run(.question(job, proof), on: "", script: probe)
         }
         for bad in [Action.history("../bad"), .history("-bad"), .history(String(repeating: "x", count: 122)),
-                    .decision("job/other", "policy"), .decision("2026-12-14-ok", "not allowed")] {
+                    .question("job/other", proof), .question("example", "broken"),
+                    .decision("example", "defect", "invalid"), .decision("job/other", "policy", proof),
+                    .decision("2026-12-14-ok", "not allowed", proof)] {
             let rejected = try? Probe.run(bad, on: "", script: probe)
             precondition(rejected == nil)
         }
@@ -287,7 +290,7 @@ struct ModelTests {
         let all = Item.combined([local, remote])
         precondition(Set(all.map(\.id)).count == all.count)
         precondition(all.filter { $0.belongs(to: .queue) }.count == 6)
-        precondition(all.filter { $0.belongs(to: .needs) }.count == 2)
+        precondition(all.filter { $0.belongs(to: .needs) }.isEmpty)
         precondition(all.filter { $0.belongs(to: .prs) }.count == 2)
         precondition(all.filter { $0.belongs(to: .history) }.count == 2)
         precondition(all.filter { $0.belongs(to: .agents) }.count == 6)

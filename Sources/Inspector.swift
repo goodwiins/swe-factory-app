@@ -67,7 +67,7 @@ struct ItemRow: View {
                     } else if let agent = item.agent, !item.offline {
                         Text(agent.kind).lineLimit(1).foregroundStyle(.secondary)
                         if agent.status != job.phase { Status(value: agent.status) }
-                    } else if !item.offline && !job.finished {
+                    } else if !item.offline && !job.finished && !item.reasons.contains(item.activityLabel) {
                         Text(item.activityLabel).foregroundStyle(.secondary)
                     }
                 }
@@ -88,9 +88,9 @@ struct ItemRow: View {
                 Label("Snoozed until \(until, style: .time)", systemImage: "clock")
                     .foregroundStyle(.secondary).font(.caption)
             }
-            if item.attention {
-                Label(item.reasons.joined(separator: " · "), systemImage: "exclamationmark.circle.fill")
-                    .lineLimit(2).foregroundStyle(.orange).font(.caption.weight(.medium))
+            if !item.reasons.isEmpty {
+                Label(item.reasons.joined(separator: " · "), systemImage: item.decision?.state == "recorded" ? "checkmark.circle" : "exclamationmark.circle.fill")
+                    .lineLimit(2).foregroundStyle(item.attention ? Color.orange : Color.secondary).font(.caption.weight(.medium))
             }
             if item.offline {
                 HStack(spacing: 4) {
@@ -223,7 +223,7 @@ struct Inspector: View {
 
     private func controlReason(_ agent: Agent) -> String? {
         if item.offline { return "Last reading only. Refresh this Mac to reconnect." }
-        if agent.job != nil { return "Factory manages this agent. Continue in the job’s owner session." }
+        if agent.job != nil { return "Factory manages this agent. Its job shows any pending decision." }
         if item.mac.recordError || agent.controlReady != true || !item.mac.supports("agentControls") {
             return "Refresh to verify the terminal and Factory ownership before using controls."
         }
@@ -258,7 +258,8 @@ struct Inspector: View {
             Status(value: job.phaseName)
             if let round = job.roundLabel { Text(round).foregroundStyle(.secondary) }
             Spacer()
-            if let value = job.issueURL, let url = URL(string: value), url.scheme == "https", url.host == "linear.app" {
+            if item.decision?.isReply != true, let value = job.issueURL, let url = URL(string: value),
+               url.scheme == "https", url.host == "linear.app" {
                 Link(job.issue, destination: url)
             } else if !job.issue.isEmpty {
                 Text(job.issue)
@@ -274,7 +275,7 @@ struct Inspector: View {
         if !job.hold.isEmpty {
             Label(job.hold, systemImage: "hand.raised.fill").foregroundStyle(.orange).textSelection(.enabled)
         }
-        if !job.finished && (!item.isAgent || job.phase == "escalated" || !job.hold.isEmpty) {
+        if !job.finished && (!item.isAgent || job.phase == "escalated" || job.ownerDecision != nil || !job.hold.isEmpty) {
             JobActivity(item: item, job: job)
         }
         if let waits = job.dependencies, !waits.isEmpty {

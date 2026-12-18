@@ -371,7 +371,9 @@ class ProbeTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     probe.decision(job, kind)
             api.assert_not_called()
-            self.assertEqual(probe.main(["decision", JOB, "policy"])["explanation"], "Choose a version.")
+            with self.assertRaises(RuntimeError):
+                probe.main(["decision", JOB, "policy"])
+            self.assertEqual(probe.decision(JOB, "policy")["explanation"], "Choose a version.")
             api.assert_called_once_with("/api/jobs/" + JOB + "/artifact/decision", 9417)
             with self.assertRaises(RuntimeError):
                 probe.decision(JOB, "defect")

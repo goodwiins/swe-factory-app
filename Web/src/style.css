@@ -128,6 +128,10 @@ dialog h2 { font-size: 1.38rem; margin: 10px 0 }
 dialog .tags, dialog h3 { margin: 19px 0 9px }
 dialog p { margin-top: 6px }
 dialog a { margin-top: 15px }
+dialog .decision { margin-block: 16px; padding: 15px; border: 1px solid var(--line); border-radius: 12px; background: #f6f8fc }
+dialog .decision h3, dialog .decision a { margin-top: 0 }
+dialog .decision summary { cursor: pointer; font-weight: 550; padding-block: 6px }
+dialog .decision details { font-size: .875rem; color: #425574 }
 @media(max-width: 1199px) {
   .shell { grid-template-columns: 200px minmax(0,1fr) }
   aside { padding-inline: 9px }

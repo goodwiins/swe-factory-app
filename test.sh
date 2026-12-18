@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
 /usr/bin/python3 -ISB Tests/test_probe.py
+/usr/bin/python3 -ISB Tests/test_decisions.py
 /usr/bin/python3 -ISB Tests/test_release.py
 xcrun swiftc Tools/verify-release.swift -o .build/verify-release
 xcrun swift Tests/UpdateSignatures.swift .build/verify-release

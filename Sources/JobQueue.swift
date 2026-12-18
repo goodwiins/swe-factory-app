@@ -29,12 +29,65 @@ func elapsed(_ seconds: Int) -> String {
     return "\(seconds / 86400)d"
 }
 
+// The probe sends only evidence about a question, never its text or the answer.
+struct OwnerDecision: Decodable, Equatable {
+    let state, key: String
+    var thread: String?
+
+    var needsOwner: Bool { ["reply", "followUp", "dialog", "terminal", "resolve"].contains(state) }
+    var isReply: Bool { state == "reply" || state == "followUp" }
+    var label: String {
+        switch state {
+        case "recorded": "Answer recorded"
+        case "checking": "Checking answer"
+        case "terminal", "resolve": "Owner terminal required"
+        case "followUp": "Follow-up decision"
+        default: "Decision needed"
+        }
+    }
+    var guidance: String {
+        switch state {
+        case "recorded": "Factory has your answer. No further reply is needed while the job updates."
+        case "checking": "Factory is checking the previous reply. You don’t need to repeat it."
+        case "resolve": "Finish the pending resolution in your own terminal on the job’s Mac."
+        case "terminal": "This decision requires your own terminal on the job’s Mac. A chat or Linear reply can’t authorize it."
+        case "dialog": "Run /swe-factory answers in Claude Desktop’s Code tab or the interactive Claude Code CLI on the job’s Mac. Extra grants and waivers require your own terminal."
+        case "followUp": "Factory needs another decision. Send a new reply under the same question. Waivers and extra grants require your own terminal."
+        default: "Choose Reply under the Factory question and type your decision once. Factory confirms in the thread and clears the label after the job moves."
+        }
+    }
+}
+
+extension Job {
+    var questionURL: URL? {
+        guard let thread = ownerDecision?.thread,
+              thread.wholeMatch(of: /fac70a11-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/) != nil,
+              let issueURL, issueURL.wholeMatch(of: /https:\/\/linear\.app\/[A-Za-z0-9_-]+\/issue\/[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}/) != nil,
+              issueURL.hasSuffix("/issue/" + issue) else { return nil }
+        return URL(string: issueURL + "#comment-" + thread)
+    }
+
+    var currentDecision: OwnerDecision? {
+        guard live, hold.isEmpty, phase == "escalated" || (phase == "pr-open" && pr != nil),
+              let value = ownerDecision, value.key.wholeMatch(of: /[0-9a-f]{64}/) != nil else { return nil }
+        switch value.state {
+        case "resolve", "terminal": return phase == "escalated" ? value : nil
+        case "recorded", "checking", "dialog", "reply", "followUp":
+            guard ["POLICY", "DEFECT"].contains(escalation?.uppercased() ?? ""),
+                  value.state != "dialog" || issue.isEmpty,
+                  !value.isReply || questionURL != nil else { return nil }
+            return value
+        default: return nil
+        }
+    }
+}
+
 enum AttentionReason: Equatable {
     case decision(String?), blocked([String]), hold, failedChecks, staleLease, mismatch, agentBlocked, ownerConflict
 
     var label: String {
         switch self {
-        case let .decision(kind): kind.flatMap { $0.isEmpty ? nil : "\($0.capitalized) decision" } ?? "Escalated"
+        case let .decision(kind): kind.flatMap { $0.isEmpty ? nil : "\($0.capitalized) escalation" } ?? "Escalated"
         case let .blocked(jobs): jobs.isEmpty ? "Blocked" : "Waiting on \(jobs.count) job\(jobs.count == 1 ? "" : "s")"
         case .hold: "On hold"
         case .failedChecks: "CI failed"
@@ -49,7 +102,7 @@ enum AttentionReason: Equatable {
 extension Job {
     var reasons: [AttentionReason] {
         var values = [AttentionReason]()
-        if phase == "escalated" { values.append(.decision(escalation)) }
+        if phase == "escalated" || ownerDecision != nil { values.append(.decision(escalation)) }
         if phase == "blocked" { values.append(.blocked(dependencies?.map(\.job).sorted() ?? [])) }
         if !hold.isEmpty { values.append(.hold) }
         if ci == "fail" { values.append(.failedChecks) }
@@ -99,7 +152,15 @@ extension Item {
         if agent?.status == "blocked" { values.append(.agentBlocked) }
         return values
     }
-    var reasons: [String] { attentionReasons.map(\.label) }
+    var reasons: [String] {
+        attentionReasons.map { reason in
+            if case .decision = reason {
+                if decisionConflict { return "Decision differs between Macs" }
+                if let decision { return decision.label }
+            }
+            return reason.label
+        }
+    }
     var activity: Activity {
         if !otherWorkers.isEmpty { return .working }
         if offline { return .offline }
@@ -114,6 +175,9 @@ extension Item {
     private var waitingReason: String? {
         guard !isAgent, !offline, mac.source == "live", mac.herdrError == nil, !mac.recordError,
               let job, job.live, job.record == nil, job.drift != true, !job.finished else { return nil }
+        if job.phase == "blocked" || !job.hold.isEmpty || job.phase == "escalated" || job.ownerDecision != nil {
+            return reasons.first ?? "Waiting"
+        }
         if job.lease == "free" { return "No active lease" }
         if job.lease == "remote" { return "Remote job" }
         if job.phase == "pr-open" && job.lease.isEmpty { return "PR open" }
@@ -133,9 +197,9 @@ extension Item {
 
     var lane: JobLane {
         if snoozedUntil != nil { return .snoozed }
+        if attention { return .needs }
         if activity == .working { return .working }
         if activity == .offline { return .unknown }
-        if attention { return .needs }
         return activity == .waiting ? .waiting : .unknown
     }
     var searchDetails: String {
@@ -166,6 +230,7 @@ struct QueueFilter: Hashable {
             switch order {
             case .attention:
                 if left.attention != right.attention { return left.attention }
+                if left.reasons.isEmpty != right.reasons.isEmpty { return !left.reasons.isEmpty }
             case .recent:
                 let a = left.job?.updatedAt ?? 0, b = right.job?.updatedAt ?? 0
                 if a != b { return a > b }
@@ -184,19 +249,21 @@ struct QueueFilter: Hashable {
 
 struct JobReference: Codable, Hashable {
     let id, repo, issue: String
-    let identity, agentProof: String?
+    let identity, agentProof, decisionKey: String?
 
-    init(_ job: Job, agentProof: String? = nil) {
+    init(_ job: Job, agentProof: String? = nil, decisionKey: String? = nil) {
         id = job.id
         repo = job.repo
         issue = job.issue
         identity = job.identity
         self.agentProof = agentProof
+        self.decisionKey = decisionKey
     }
 
     func matches(_ item: Item) -> Bool {
         guard !item.isAgent, let job = item.job else { return false }
-        return self == JobReference(job, agentProof: agentProof == nil ? nil : item.agent?.proof)
+        if let decisionKey, (!item.attention || item.decision?.key != decisionKey) { return false }
+        return self == JobReference(job, agentProof: agentProof == nil ? nil : item.agent?.proof, decisionKey: decisionKey)
     }
 }
 
@@ -206,26 +273,14 @@ struct JobEvent: Equatable {
 
     // Compare successive healthy readings of the same Mac. No startup or reconnect flood.
     static func changes(from old: Mac?, to new: Mac) -> [JobEvent] {
-        guard let old, old.id == new.id else { return [] }
-        var result = [JobEvent]()
-        for job in new.jobs {
-            guard let previous = old.jobs.first(where: { $0.id == job.id }),
-                  JobReference(previous) == JobReference(job) else { continue }
-            if old.source == "live" && new.source == "live" && job.live && previous.live && !job.finished &&
-                ((job.phase == "escalated" && previous.phase != "escalated") ||
-                 (!job.hold.isEmpty && job.hold != previous.hold)) {
-                result.append(JobEvent(target: JobReference(job), message: "Decision needed"))
-                continue
-            }
-            guard old.herdrError == nil, new.herdrError == nil,
-                  let agent = new.agents.first(where: { $0.job == job.id }),
-                  let before = old.agents.first(where: { $0.job == job.id && $0.id == agent.id && $0.proof == agent.proof }),
-                  before.status != agent.status, before.status != "unknown" else { continue }
-            if agent.status == "done" || agent.status == "blocked" {
-                result.append(JobEvent(target: JobReference(job, agentProof: agent.proof),
-                                       message: agent.status == "done" ? "Agent finished" : "Agent needs input"))
-            }
+        guard let old, old.id == new.id, old.host == new.host, old.accountID == new.accountID,
+              old.source == "live", new.source == "live" else { return [] }
+        return new.jobs.compactMap { job in
+            guard let decision = job.currentDecision, decision.needsOwner,
+                  let previous = old.jobs.first(where: { $0.id == job.id }), previous.live,
+                  JobReference(previous) == JobReference(job),
+                  previous.currentDecision?.key != decision.key else { return nil }
+            return JobEvent(target: JobReference(job, decisionKey: decision.key), message: decision.label)
         }
-        return result
     }
 }

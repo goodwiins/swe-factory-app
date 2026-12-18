@@ -117,11 +117,32 @@ class ProjectionTests(unittest.TestCase):
             ticket = next(j for j in frame["jobs"] if j["id"] == shared["id"])
             self.assertEqual(ticket["workers"], ["2"])
             self.assertEqual(ticket["lane"], "Working now")
-            for value in ("private-test-proof", "shared-identity", "../bad", "w428:p1"):
+            for value in ("private-test-proof", "shared-identity", "../bad", "w428:p1", "b"*64, "ownerDecision"):
                 self.assertNotIn(value, json.dumps(frame))
 
             for worker in frame["agents"]:
                 self.assertTrue({"workspace", "proof", "id", "controlReady"}.isdisjoint(worker))
+
+    def test_decision_privacy_and_suppression(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mini, book = json.loads((BUILD / "web-example.json").read_text())
+            job = next(j for j in book["jobs"] if j["issue"] == "DEV-425")
+            route = dict(job["ownerDecision"], text="private decision", answer="private reply")
+            job["ownerDecision"] = dict(route, state="recorded")
+            book["jobs"].append(dict(job, id="sensitive", escalation="SENSITIVE",
+                                     ownerDecision=dict(route, state="terminal")))
+            book["jobs"].append(dict(job, id="invalid-thread", ownerDecision=dict(route, thread="wrong")))
+            path = Path(folder) / ".build" / "web-example.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps([mini, book]))
+            frame = self.frame(self.monitor(folder, "--demo"))
+            needs = [j for j in frame["jobs"] if j["lane"] == "Needs you"]
+            self.assertEqual([j["id"] for j in needs], ["sensitive"])
+            self.assertIn("own terminal", needs[0]["decisionGuide"])
+            recorded = next(j for j in frame["jobs"] if j["id"] == job["id"])
+            self.assertIn("Answer recorded", recorded["reasons"])
+            for value in ("private decision", "private reply", "questionURL", route["thread"], route["key"]):
+                self.assertNotIn(value, json.dumps(frame))
 
     def test_lost_reader_keeps_stale_rows(self):
         with tempfile.TemporaryDirectory() as folder:

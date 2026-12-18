@@ -38,12 +38,14 @@ struct FactoryWindow: View {
                     fleet.board.toggle()
                 }
                 .help(fleet.board ? "Show list" : "Show Kanban board")
-                Button(fleet.alertsEnabled ? "Disable job alerts" : "Enable job alerts",
+            }
+            if fleet.page == .queue || fleet.page == .needs {
+                Button(fleet.alertsEnabled ? "Disable decision alerts" : "Enable decision alerts",
                        systemImage: fleet.alertsEnabled ? "bell.fill" : "bell") {
                     fleet.setAlerts(!fleet.alertsEnabled)
                 }
                 .disabled(fleet.requestingAlerts)
-                .help(fleet.alertsEnabled ? "Turn off job alerts" : "Notify when an agent finishes or needs input, or a job needs a decision")
+                .help(fleet.alertsEnabled ? "Turn off decision alerts" : "Notify only when Factory needs a new owner decision")
             }
             if fleet.page.showsAgents {
                 Button(fleet.agentAlertsEnabled ? "Disable independent agent alerts" : "Enable independent agent alerts",
@@ -135,7 +137,7 @@ struct FactoryWindow: View {
                         .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
                         .help("Sort agents by \(fleet.agentOrder.rawValue.lowercased())")
                     }
-                    let noun = fleet.page == .needs ? "item" : (fleet.page.showsAgents ? "agent" : "job")
+                    let noun = fleet.page == .needs ? "decision" : (fleet.page.showsAgents ? "agent" : "job")
                     let results = fleet.filtered
                     let retained = fleet.page.showsAgents || fleet.page == .needs ? results.filter(\.offline).count : 0
                     let snoozed = fleet.page == .needs ? results.filter { $0.snoozedUntil != nil }.count : 0
@@ -189,9 +191,26 @@ struct FactoryWindow: View {
                 Inspector(item: item)
                     .id(item.id)
             } else {
-                ContentUnavailableView(fleet.query.isEmpty && !fleet.filters.hasFilters ? "No \(fleet.page.rawValue.lowercased())" : "No results",
-                                       systemImage: fleet.page.icon,
-                                       description: Text(fleet.query.isEmpty && !fleet.filters.hasFilters ? "Check your Macs or select a different view." : "Try a different search."))
+                if !fleet.query.isEmpty || fleet.filters.hasFilters {
+                    ContentUnavailableView("No results", systemImage: fleet.page.icon, description: Text("Try a different search."))
+                } else if fleet.page == .needs {
+                    let waiting = fleet.targets.contains { id in
+                        (fleet.scope == nil || fleet.scope == id) &&
+                            (fleet.offline.contains(id) || fleet.machines[id]?.source != "live")
+                    }
+                    let unverified = fleet.items.contains {
+                        !$0.isAgent && ($0.decisionConflict ||
+                            ($0.job?.phase == "escalated" && $0.job?.hold.isEmpty == true && $0.decision == nil))
+                    }
+                    ContentUnavailableView(waiting ? "Waiting for live readings" :
+                        (unverified ? "No confirmed decisions" : "No decisions pending"),
+                        systemImage: waiting ? "arrow.clockwise" : "checkmark.circle",
+                        description: Text(unverified ? "Active jobs has escalations awaiting confirmation." :
+                            "Active jobs shows progress, holds and checks."))
+                } else {
+                    ContentUnavailableView("No \(fleet.page.rawValue.lowercased())", systemImage: fleet.page.icon,
+                                           description: Text("Check your Macs or select a different view."))
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -196,19 +196,41 @@ struct RecentActivity {
     private(set) var events: [RecentChange] = []
     static let limit = 48
 
-    // Two live dashboards can report the same transition a poll apart. Only
-    // coalesce decisions with full shared identity, never host-local pane events.
-    private struct Decision: Hashable {
-        let target: JobReference
-        let phase, hold: String
-        let kind: String?
-        let round: Int?
+    // A question can arrive at different times on two Macs. The runtime
+    // changes its key for a new ask, a different head or a follow-up.
+    private struct Question {
+        let host: String
+        let event: JobEvent
+
+        func matches(_ ref: JobReference, on mac: String) -> Bool {
+            event.target == ref && (host == mac || ref.identity?.isEmpty == false)
+        }
     }
-    private var decisions: [Decision: (host: String, at: Date)] = [:]
+    private var decisions: [Question] = []
+    private var pending: [Question] = []
+    var hasPendingDecisions: Bool { !pending.isEmpty }
+
+    // A Mac may report a new question one poll before its peer. Wait for a
+    // consistent reading. Drop the event if the answer arrives in the meantime.
+    mutating func confirmedDecisions(in rows: [Item], enabled: Bool) -> [(JobEvent, Item)] {
+        var ready: [(JobEvent, Item)] = []
+        pending = pending.filter { candidate in
+            guard enabled, let row = rows.first(where: { item in
+                guard !item.isAgent, !item.offline, let job = item.job,
+                      let decision = job.currentDecision, decision.needsOwner else { return false }
+                return candidate.matches(JobReference(job, decisionKey: decision.key), on: item.mac.id)
+            }) else { return false }
+            if row.decisionConflict || row.ownerConflict { return true }
+            if row.attention { ready.append((candidate.event, row)) }
+            return false
+        }
+        return ready
+    }
 
     mutating func remove(_ host: String) {
         events.removeAll { $0.host == host }
-        decisions = decisions.filter { $0.value.host != host }
+        decisions.removeAll { $0.host == host }
+        pending.removeAll { $0.host == host }
     }
 
     mutating func connection(_ id: String, online: Bool, now: Date) {
@@ -225,18 +247,17 @@ struct RecentActivity {
         guard let previous, previous.id == current.id else { return [] }
         var changes: [RecentChange] = []
         let id = current.id
-        decisions = decisions.filter { (0..<PollSchedule.staleAfter).contains(now.timeIntervalSince($0.value.at)) }
         var mirrored = Set<String>()
         let alerts = JobEvent.changes(from: previous, to: current).filter { alert in
             let ref = alert.target
-            guard ref.agentProof == nil, ref.identity?.isEmpty == false,
-                  let job = current.jobs.first(where: { $0.id == ref.id }) else { return true }
-            let key = Decision(target: ref, phase: job.phase, hold: job.hold, kind: job.escalation, round: job.round)
-            if let recent = decisions[key], recent.host != id {
+            if decisions.contains(where: { $0.matches(ref, on: id) }) {
                 mirrored.insert(ref.id)
                 return false
             }
-            decisions[key] = (id, now)
+            let question = Question(host: id, event: alert)
+            decisions.append(question)
+            if decisions.count > 512 { decisions.removeFirst() }
+            pending.append(question)
             return true
         }
         let healthy = current.herdrError == nil && previous.herdrError == nil
@@ -257,7 +278,10 @@ struct RecentActivity {
             guard old.live && job.live && current.source == "live" && previous.source == "live" else { continue }
             if !mirrored.contains(job.id) {
                 if old.phase != job.phase { record("\(old.phaseName) → \(job.phaseName)") }
-                else if !job.finished && job.hold != old.hold && !job.hold.isEmpty { record("Decision needed") }
+                else if let alert = alerts.first(where: { $0.target.id == job.id }) { record(alert.message) }
+                else if job.currentDecision?.state == "recorded" && old.currentDecision != job.currentDecision {
+                    record("Answer recorded")
+                } else if !job.finished && job.hold != old.hold { record(job.hold.isEmpty ? "Hold cleared" : "On hold") }
             }
             if job.ci == "fail" && old.ci != "fail" && !old.ci.isEmpty { record("CI failed") }
             if job.ci == "pass" && old.ci == "fail" { record("CI recovered") }
