@@ -29,7 +29,7 @@ class DecisionTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.cache = dict(id=JOB, repo="demo", phase="escalated", kind="POLICY", linear="DEV-34",
-                          escalated_at=ASKED, round=3, pr=42, home="studio", pushed_head="a"*40)
+                          escalated_at=ASKED, asked_q="19a1cff1662d", round=3, pr=42, home="studio", pushed_head="a"*40)
         self.row = dict(id=JOB, repo="demo", phase="escalated", kind="POLICY", linear="DEV-34",
                         linear_url="https://linear.app/demo/issue/DEV-34", round=3, pr=42, home="studio", live=True)
         self.file = self.job / "decision.md"
@@ -105,6 +105,7 @@ class DecisionTest(unittest.TestCase):
         self.assertIsNone(self.read())
 
     def test_sensitive_and_interrupted_resolution_are_terminal_only(self):
+        del self.cache["asked_q"]
         self.cache["resolve"] = {"escalated_at": ASKED}
         self.assertEqual(self.read()["state"], "resolve")
         self.assertNotIn("thread", self.read())
@@ -121,6 +122,17 @@ class DecisionTest(unittest.TestCase):
             self.receipt.unlink()
             with self.assertRaises(RuntimeError):
                 probe.main(["question", JOB, key])
+
+    def test_receipt_without_the_recorded_question_cannot_reopen_a_choice(self):
+        key = self.read()["key"]
+        dashboard = dict(source="live", rows=[self.row])
+        del self.cache["asked_q"]
+        with patch.object(probe, "dashboard", return_value=dashboard):
+            for record in ({}, {"asked_q": None}, {"asked_q": "000000000000"}):
+                with self.subTest(record=record), patch.dict(self.cache, record):
+                    self.assertIsNone(self.read())
+                    with self.assertRaises(RuntimeError):
+                        probe.main(["question", JOB, key])
 
     def test_question_preview_requires_same_artifact_and_live_scope(self):
         key = self.read()["key"]
