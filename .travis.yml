@@ -1,0 +1,24 @@
+# Keep the single Travis worker for the setup branch and merged changes.
+if: type = push AND branch IN (main, "codex/travis-smoke")
+os: linux
+dist: jammy
+language: node_js
+node_js: "24"
+
+addons:
+  apt:
+    packages:
+      - lsof
+
+before_install:
+  # The loopback test calls the probe's macOS path for socket ownership.
+  - test -x /usr/sbin/lsof || sudo ln -s /usr/bin/lsof /usr/sbin/lsof
+install: npm ci --prefix Web --no-audit --no-fund
+script:
+  - /usr/bin/python3 -ISB -m unittest discover -s Tests
+  - npm run build --prefix Web
+  # ProjectionTests needs the Swift monitor built by the macOS workflow.
+  - /usr/bin/python3 -ISB Web/tests/server_test.py HttpTests
+
+notifications:
+  email: false
