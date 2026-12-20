@@ -342,6 +342,9 @@ def owner_decision(row, cache, linked, expected=None):
     if not question or (expected and expected != (kind.lower(), question)):
         return None
     scope["question"] = hashlib.sha256(question.encode()).hexdigest()[:12]
+    # A local thread receipt can outlive the question Factory will accept.
+    if cache.get("asked_q") != scope["question"]:
+        return None
     answer = cache.get("answered") or {}
     current = answer.get("scope") == scope and (epoch(answer.get("at")) or 0) > when
     if current and answer.get("deferred") is not True:
