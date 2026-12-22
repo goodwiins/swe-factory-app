@@ -42,6 +42,12 @@ struct ModelTests {
         precondition(previous.contains("Set aside") && previous.contains(legacy) && !previous.contains(record.id))
         let single = record.recoveryDescription(on: "Sample Mac", among: [record])
         precondition(!single.contains(record.id))
+        store.edit("private task", at: alternate)
+        precondition(store.moveProblem(from: alternate, to: nil) == "Choose a Factory project.")
+        precondition(store.moveProblem(from: alternate, to: alternate) == "This draft is already here.")
+        precondition(store.moveProblem(from: alternate, to: target) == "Check the previous launch or set it aside.")
+        precondition(!store.move(from: alternate, to: target) && store.drafts[alternate] == "private task")
+        store.edit("", at: alternate)
         store.edit("new draft", at: target)
         store.finish(old)
         precondition(store.active(launch) == record)
@@ -56,9 +62,21 @@ struct ModelTests {
         precondition(!target.matches(mac))
         let changed = LaunchDestination(mac, project: "demo", runtime: "codex")!
         store.edit("other", at: changed)
+        precondition(store.moveProblem(from: target, to: changed) == "This destination already has a draft.")
         precondition(!store.move(from: target, to: changed))
         store.edit("", at: changed)
+        precondition(store.moveProblem(from: target, to: changed) == nil)
         precondition(store.move(from: target, to: changed))
+        // A set-aside launch and its successor can both retain a first task in this process.
+        let retained = store.begin(changed)!
+        store.setAside(retained)
+        store.edit("another task", at: changed)
+        let recent = store.begin(changed)!
+        for attempt in [retained, recent] {
+            let context = attempt.recoveryDescription(on: "Sample Mac", among: store.records)
+            precondition(context.contains(attempt.id) && !context.contains(account))
+            precondition(!context.contains(store.submitted[attempt.id]!))
+        }
         mac.accountID = "different"
         precondition(!record.belongs(to: mac) && !changed.matches(mac))
         store.forget("sample")

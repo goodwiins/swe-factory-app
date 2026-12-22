@@ -128,8 +128,17 @@ struct LaunchStore {
         drafts[target] = text.isEmpty ? nil : text
     }
 
+    func moveProblem(from source: LaunchDestination, to target: LaunchDestination?) -> String? {
+        guard let target else { return "Choose a Factory project." }
+        if source == target { return "This draft is already here." }
+        if drafts[target] != nil { return "This destination already has a draft." }
+        if active(target.launch) != nil { return "Check the previous launch or set it aside." }
+        return nil
+    }
+
     mutating func move(from source: LaunchDestination, to target: LaunchDestination) -> Bool {
-        guard drafts[target] == nil, let text = drafts.removeValue(forKey: source) else { return false }
+        guard moveProblem(from: source, to: target) == nil,
+              let text = drafts.removeValue(forKey: source) else { return false }
         drafts[target] = text
         return true
     }

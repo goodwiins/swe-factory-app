@@ -155,12 +155,15 @@ struct NewAgentSheet: View {
         Menu("Saved drafts (\(fleet.launches.drafts.count))") {
             ForEach(fleet.launches.drafts.keys.sorted { label($0) < label($1) }, id: \.self) { source in
                 Menu(label(source)) {
+                    let problem = fleet.launches.moveProblem(from: source, to: selected)
+                    let details = [selected.map(destinationDescription), problem].compactMap { $0 }
                     Button("Move Draft Here…") {
                         if let selected { transfer = Transfer(source: source, target: selected) }
-                    }.disabled(selected == nil || selected.flatMap { fleet.launches.drafts[$0] } != nil
-                               || selected.flatMap { fleet.launches.active($0.launch) } != nil)
-                    .accessibilityValue(Text(selected.map(destinationDescription) ?? "Choose a Factory project."))
+                    }.disabled(problem != nil)
+                    .accessibilityLabel("Move Draft Here, from \(destinationDescription(source))")
+                    .accessibilityValue(Text(details.joined(separator: ". ")))
                     Button("Discard Draft", role: .destructive) { fleet.launches.edit("", at: source) }
+                        .accessibilityLabel("Discard Draft, \(destinationDescription(source))")
                 }
             }
         }.fixedSize()
@@ -201,6 +204,7 @@ private struct LaunchRecovery: View {
                         DisclosureGroup("Review first task · delivery unknown") {
                             Text(verbatim: draft).textSelection(.enabled)
                         }
+                        .accessibilityLabel("Review first task, delivery unknown, \(context)")
                     }
                 }
                 HStack {
