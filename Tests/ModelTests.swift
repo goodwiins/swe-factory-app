@@ -18,6 +18,17 @@ struct ModelTests {
                       checkouts: ["demo": "one"], accountID: account)
         let target = LaunchDestination(mac, project: "demo", runtime: "codex")!
         precondition(store.begin(target) == nil)
+        var routed = mac
+        routed.route = "vpn"
+        routed.probeVersion = 1
+        routed.capabilities = ["agentControls"]
+        let ref = AgentReference(pane: "w2:p1", proof: "original")
+        routed.agents = [Agent(id: ref.pane, name: old.name, kind: "codex", status: "working",
+                               workspace: old.name, proof: ref.proof, job: nil, focused: false, controlReady: true)]
+        precondition(ref.eligible(in: routed, for: old) != nil)
+        routed.agents.append(Agent(id: "w2:p2", name: old.name, kind: "codex", status: "working",
+                                   workspace: old.name, proof: "another", job: nil, focused: false, controlReady: true))
+        precondition(ref.eligible(in: routed, for: old) == nil)
         store.setAside(old)
         store.edit("first task", at: target)
         let record = store.begin(target)!

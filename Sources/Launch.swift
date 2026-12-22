@@ -173,7 +173,8 @@ extension AgentReference {
     }
 
     func eligible(in mac: Mac, for record: LaunchRecord) -> Item? {
-        guard record.belongs(to: mac), let item = resolve(in: mac), let agent = item.agent,
+        guard record.belongs(to: mac), mac.agents.filter({ $0.name == record.name }).count == 1,
+              let item = resolve(in: mac), let agent = item.agent,
               agent.name == record.name, agent.workspace == record.name, agent.kind == record.launch.runtime,
               agent.launchPending != true, agent.status == "working" || agent.canPrompt else { return nil }
         return item
