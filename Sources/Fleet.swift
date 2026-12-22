@@ -115,6 +115,8 @@ final class Fleet: NSObject, ObservableObject {
     }
 
     func inspect(_ change: RecentChange) {
+        // Even an unavailable Recent Activity item supersedes an earlier alert.
+        pendingInspection = nil
         guard targets.contains(change.host) else { return }
         if change.subject == .mac {
             scope = change.host
@@ -143,6 +145,7 @@ final class Fleet: NSObject, ObservableObject {
     }
 
     func select(_ section: SectionID) {
+        pendingInspection = nil
         page = section
         board = false
         filters = QueueFilter()

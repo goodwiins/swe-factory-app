@@ -139,7 +139,8 @@ struct LaunchWorkflowTests {
         let alert = AgentAlert.changes(from: sample(host, "catalog", state: "working"), to: laptop)[0]
         // Keep the fixture's verified account in this process only.
         UserDefaults.standard.register(defaults: ["VerifiedAccounts": [host: laptop.accountID!]])
-        for scenario in ["current", "reused", "vanished", "failed", "job", "removed"] {
+        for scenario in ["current", "reused", "vanished", "failed", "job", "removed",
+                         "jobThenAgent", "recentJob", "recentMac", "recentUnavailable", "section"] {
             let fleet = Fleet()
             fleet.alertsEnabled = false
             fleet.agentAlertsEnabled = false
@@ -161,21 +162,37 @@ struct LaunchWorkflowTests {
                     "capabilities": ["agentControls"]
                 ])
             }
+            let reference = JobReference(job, decisionKey: account)
+            if scenario == "jobThenAgent" {
+                fleet.reveal(job.id, on: "", verifying: reference)
+                precondition(fleet.selection == "/job/" + job.id)
+            }
             fleet.inspectAgent(alert, on: host)
-            precondition(fleet.loading == [host] && fleet.selection == nil)
+            precondition(fleet.loading == [host])
+            precondition(fleet.selection == (scenario == "jobThenAgent" ? "/job/" + job.id : nil))
             // Both clicks happen before the first poll can complete.
             if scenario == "removed" { fleet.inspectAgent(alert, on: "removed") }
             if scenario == "job" {
-                fleet.reveal(job.id, on: "", verifying: JobReference(job, decisionKey: account))
+                fleet.reveal(job.id, on: "", verifying: reference)
                 precondition(fleet.selection == "/job/" + job.id)
             }
+            if scenario.hasPrefix("recent") {
+                let subject: RecentChange.Subject = scenario == "recentMac" ? .mac : .job(reference)
+                fleet.inspect(RecentChange(host: scenario == "recentUnavailable" ? host : "",
+                                           subject: subject, name: "Sample", message: "Updated", at: Date()))
+            }
+            if scenario == "section" { fleet.select(.history) }
             while !fleet.loading.isEmpty { await Task.yield() }
             precondition(polls == 1)
-            if scenario == "current" {
+            if scenario == "current" || scenario == "jobThenAgent" {
                 precondition(fleet.scope == host && fleet.selection == host + "/agent/w1:p1")
-            } else if scenario == "job" {
+            } else if scenario == "job" || scenario == "recentJob" {
                 precondition(fleet.scope == "" && fleet.selection == "/job/" + job.id,
                              "Older poll replaced the selected job")
+            } else if scenario == "recentMac" {
+                precondition(fleet.scope == "" && fleet.page == .machines && fleet.selection == nil)
+            } else if scenario == "section" {
+                precondition(fleet.page == .history && fleet.selection == nil)
             } else {
                 precondition(fleet.selection == nil && fleet.scope == nil && fleet.notice != nil,
                              "Unexpected agent opened after \(scenario)")
