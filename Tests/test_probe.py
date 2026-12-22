@@ -751,6 +751,28 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("error", check())
         self.assertTrue(all(call[1] == "list" for call in self.calls))
 
+    def test_recovery_rechecks_uniqueness_in_the_final_inventory(self):
+        name = "desk-codex-" + NONCE
+        agent = self.launched(name)
+        space = dict(workspace_id="w2", label=name)
+        for changed in ("agent", "workspace"):
+            self.calls.clear()
+            self.agents, self.spaces = [agent], [space]
+
+            def race(*args, **kwargs):
+                if args == ("agent", "list") and args in self.calls:
+                    if changed == "agent":
+                        self.agents.append(dict(agent, pane_id="w2:p2", terminal_id="term_5678"))
+                    else:
+                        self.spaces.append(dict(space, workspace_id="w3"))
+                return self.fake(*args, **kwargs)
+
+            with self.subTest(changed=changed), patch.object(probe, "herdr", race):
+                reply = probe.start("codex", "demo", NONCE, recover=True)
+                self.assertIn("error", reply)
+                self.assertNotIn("confirmedLaunch", reply)
+                self.assertTrue(all(call[1] == "list" for call in self.calls))
+
     @patch.object(probe, "hostname", return_value="Sample")
     def test_blocked_lookup_is_inspection_only(self, hostname):
         name = "desk-claude-" + NONCE

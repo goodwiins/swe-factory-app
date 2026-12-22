@@ -511,11 +511,17 @@ def activity_fields(agent, state):
                 launchPending=agent.get("launch_pending") is True)
 
 
-def inventory(records, *, for_control=False):
+def inventory(records, *, for_control=False, launch_name=None):
     raw = herdr("agent", "list").get("agents")
     spaces = herdr("workspace", "list").get("workspaces")
     if not isinstance(raw, list) or not isinstance(spaces, list):
         raise RuntimeError("Unexpected Herdr version.")
+    # A second workspace or agent can appear between the initial lookup and
+    # this identity check. Even an empty workspace makes recovery ambiguous.
+    if launch_name is not None and (
+            sum(a.get("name") == launch_name for a in objects(raw)) != 1
+            or sum(w.get("label") == launch_name for w in objects(spaces)) != 1):
+        return []
     labels = {w["workspace_id"]: w.get("label") for w in spaces
               if isinstance(w, dict) and isinstance(w.get("workspace_id"), str)}
     agents = []
@@ -780,7 +786,7 @@ def start_locked(kind, project, nonce, host, initial, recover, checkout):
         if (len(previous) == len(workspaces) == 1 and launch_ready(previous[0], kind, inspect_blocked=recover)
                 and previous[0]["workspace_id"] == workspaces[0].get("workspace_id")):
             records, error = sessions()
-            matches = [a for a in inventory(records, for_control=True)
+            matches = [a for a in inventory(records, for_control=True, launch_name=name)
                        if a["identity"] == agent_identity(previous[0]) and a["workspace"] == name
                        and a["controlReady"] and a["turn"] == agent_turn(previous[0])]
             if not error and len(matches) == 1:
