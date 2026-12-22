@@ -133,6 +133,7 @@ final class Fleet: NSObject, ObservableObject {
 
     func inspectAgent(_ alert: AgentAlert, on id: String) {
         guard targets.contains(id) else {
+            pendingInspection = nil
             notice = "This Mac is no longer connected."
             return
         }
@@ -150,6 +151,8 @@ final class Fleet: NSObject, ObservableObject {
     }
 
     func reveal(_ id: String, on host: String, verifying target: JobReference? = nil) {
+        // A late agent poll must not override a newer job request.
+        pendingInspection = nil
         guard let item = reconciledItems(on: host).first(where: { !$0.isAgent && $0.job?.id == id }),
               target == nil || (!offline.contains(host) && target?.matches(item) == true) else {
             notice = "This job is unavailable on \(label(host)). Refresh the Mac and try again."
