@@ -6,6 +6,11 @@ struct PendingLaunch: Codable, Hashable {
     let project: String
 
     var legacyKey: String { "pending.\(target).\(runtime).\(project)" }
+
+    func accessibilityDestination(on mac: String) -> String {
+        let agent = runtime == "claude" ? "Claude Code" : runtime == "codex" ? "Codex" : runtime
+        return "\(mac), \(project), \(agent)"
+    }
 }
 
 struct LaunchDestination: Hashable {
@@ -19,6 +24,10 @@ struct LaunchDestination: Hashable {
         self.launch = PendingLaunch(target: mac.id, runtime: runtime, project: project)
         self.account = account
         self.checkout = checkout
+    }
+
+    func accessibilityDescription(on mac: String) -> String {
+        "\(launch.accessibilityDestination(on: mac)), checkout \(checkout.prefix(8))"
     }
 
     func matches(_ mac: Mac) -> Bool {
@@ -37,6 +46,13 @@ struct LaunchRecord: Codable, Identifiable, Equatable {
     var name: String { "desk-\(launch.runtime)-\(id)" }
     func belongs(to mac: Mac) -> Bool {
         launch.target == mac.id && mac.accountID != nil && (account == nil || account == mac.accountID)
+    }
+
+    // Retained launches can share a destination. Speak the ID only to distinguish them.
+    func recoveryDescription(on mac: String, among records: [LaunchRecord]) -> String {
+        let state = setAside ? "Set aside" : "Unconfirmed launch"
+        let duplicate = records.contains { $0.launch == launch && $0.id != id }
+        return "\(launch.accessibilityDestination(on: mac)), \(state)" + (duplicate ? ", \(id)" : "")
     }
 }
 

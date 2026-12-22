@@ -17,6 +17,11 @@ struct ModelTests {
                       jobs: [], agents: [], projects: ["demo"], herdrError: nil, recordError: false,
                       checkouts: ["demo": "one"], accountID: account)
         let target = LaunchDestination(mac, project: "demo", runtime: "codex")!
+        var other = mac
+        other.checkouts = ["demo": "12345678-private"]
+        let alternate = LaunchDestination(other, project: "demo", runtime: "claude")!
+        precondition(alternate.accessibilityDescription(on: "Sample Mac") ==
+                     "Sample Mac, demo, Claude Code, checkout 12345678")
         precondition(store.begin(target) == nil)
         store.setAside(old)
         store.edit("first task", at: target)
@@ -28,6 +33,15 @@ struct ModelTests {
             precondition(restored.active(launch) == record && restored.submitted.isEmpty)
             precondition(restored.records.count == 2)
         }
+        let current = record.recoveryDescription(on: "Sample Mac", among: store.records)
+        precondition(current.contains("Sample Mac") && current.contains("demo") && current.contains("Codex"))
+        precondition(current.contains(record.id) && current.contains("Unconfirmed launch"))
+        precondition(!current.contains(account) && !current.contains("first task"))
+        let earlier = store.records.first { $0.id == legacy }!
+        let previous = earlier.recoveryDescription(on: "Sample Mac", among: store.records)
+        precondition(previous.contains("Set aside") && previous.contains(legacy) && !previous.contains(record.id))
+        let single = record.recoveryDescription(on: "Sample Mac", among: [record])
+        precondition(!single.contains(record.id))
         store.edit("new draft", at: target)
         store.finish(old)
         precondition(store.active(launch) == record)
