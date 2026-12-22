@@ -95,6 +95,7 @@ struct LaunchWorkflowTests {
                 escalation: "POLICY", ownerDecision: OwnerDecision(state: "reply", key: account,
                     thread: "fac70a11-8c65-483a-8ad6-c0863f0aa15c"))
         }
+        try await notificationRouting(job())
         let held = Item.all(sample("laptop", "catalog", jobs: [job(hold: "paused")]))[0]
         precondition(!held.attention && held.ownerGuidance?.contains("No reply requested") == true)
         precondition(job(url: "https://linear.app/demo/issue/DEV-35").questionURL == nil)
@@ -130,6 +131,74 @@ struct LaunchWorkflowTests {
                              LeaseReading(mac: "b", state: "remote", owner: "Laptop")]
         precondition(row.ownerGuidance?.contains("disagree") == true)
         print("Owner decisions, thread routing, stale-link rejection and quiet holds passed")
+    }
+
+    static func notificationRouting(_ job: Job) async throws {
+        let host = "sample-laptop"
+        let laptop = sample(host, "catalog", state: "done")
+        let alert = AgentAlert.changes(from: sample(host, "catalog", state: "working"), to: laptop)[0]
+        // Keep the fixture's verified account in this process only.
+        UserDefaults.standard.register(defaults: ["VerifiedAccounts": [host: laptop.accountID!]])
+        for scenario in ["current", "reused", "vanished", "failed", "job", "removed",
+                         "jobThenAgent", "recentJob", "recentMac", "recentUnavailable", "section"] {
+            let fleet = Fleet()
+            fleet.alertsEnabled = false
+            fleet.agentAlertsEnabled = false
+            fleet.targets = ["", host]
+            fleet.machines = ["": sample("", "catalog", state: "done", jobs: [job]), host: laptop]
+            fleet.updated = ["": Date(), host: Date()]
+            var polls = 0
+            fleet.transport = { action, route, _ in
+                guard case .snapshot = action, route == host else { throw Failure("Unexpected request") }
+                polls += 1
+                if scenario == "failed" { throw Failure("Disconnected") }
+                let agent: [String: Any] = ["id": "w1:p1", "name": "sample", "kind": "codex", "status": "done",
+                                            "workspace": "sample", "proof": scenario == "reused" ? "other" : "proof",
+                                            "focused": false, "controlReady": true]
+                return try JSONSerialization.data(withJSONObject: [
+                    "host": "Sample", "chip": "", "link": "", "source": "live", "ram": 0, "jobs": [],
+                    "agents": scenario == "vanished" ? [] : [agent], "projects": ["catalog"],
+                    "recordError": false, "accountID": laptop.accountID!, "probeVersion": 1,
+                    "capabilities": ["agentControls"]
+                ])
+            }
+            let reference = JobReference(job, decisionKey: account)
+            if scenario == "jobThenAgent" {
+                fleet.reveal(job.id, on: "", verifying: reference)
+                precondition(fleet.selection == "/job/" + job.id)
+            }
+            fleet.inspectAgent(alert, on: host)
+            precondition(fleet.loading == [host])
+            precondition(fleet.selection == (scenario == "jobThenAgent" ? "/job/" + job.id : nil))
+            // Both clicks happen before the first poll can complete.
+            if scenario == "removed" { fleet.inspectAgent(alert, on: "removed") }
+            if scenario == "job" {
+                fleet.reveal(job.id, on: "", verifying: reference)
+                precondition(fleet.selection == "/job/" + job.id)
+            }
+            if scenario.hasPrefix("recent") {
+                let subject: RecentChange.Subject = scenario == "recentMac" ? .mac : .job(reference)
+                fleet.inspect(RecentChange(host: scenario == "recentUnavailable" ? host : "",
+                                           subject: subject, name: "Sample", message: "Updated", at: Date()))
+            }
+            if scenario == "section" { fleet.select(.history) }
+            while !fleet.loading.isEmpty { await Task.yield() }
+            precondition(polls == 1)
+            if scenario == "current" || scenario == "jobThenAgent" {
+                precondition(fleet.scope == host && fleet.selection == host + "/agent/w1:p1")
+            } else if scenario == "job" || scenario == "recentJob" {
+                precondition(fleet.scope == "" && fleet.selection == "/job/" + job.id,
+                             "Older poll replaced the selected job")
+            } else if scenario == "recentMac" {
+                precondition(fleet.scope == "" && fleet.page == .machines && fleet.selection == nil)
+            } else if scenario == "section" {
+                precondition(fleet.page == .history && fleet.selection == nil)
+            } else {
+                precondition(fleet.selection == nil && fleet.scope == nil && fleet.notice != nil,
+                             "Unexpected agent opened after \(scenario)")
+            }
+        }
+        print("Fresh agent alert routing and stale targets passed")
     }
 
     static func main() async throws {
