@@ -40,6 +40,10 @@ struct NewAgentSheet: View {
         return "\(fleet.label(launch.target)) · \(launch.project) · \(launch.runtime) · \(target.checkout.prefix(8))"
     }
 
+    private func destinationDescription(_ target: LaunchDestination) -> String {
+        target.accessibilityDescription(on: fleet.label(target.launch.target))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -72,6 +76,7 @@ struct NewAgentSheet: View {
                 ForEach(projects, id: \.self) { Text($0).tag(Optional($0)) }
             }
             .disabled(projects.isEmpty)
+            .accessibilityHint(Text(projects.isEmpty ? reason ?? "" : ""))
             Picker("Agent", selection: Binding(get: { runtime }, set: { kind in
                 let project = selected?.launch.project
                 runtime = kind
@@ -104,12 +109,15 @@ struct NewAgentSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 let rendered = selected
                 let text = rendered.flatMap { fleet.launches.drafts[$0] } ?? ""
-                Button(text.isEmpty ? "Start Agent" : "Start & Send Task") {
+                let title = text.isEmpty ? "Start Agent" : "Start & Send Task"
+                Button(title) {
                     guard let rendered, fleet.submit(rendered, current: selected, displayed: text) else { return }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(reason != nil)
+                .accessibilityLabel(Text(rendered.map { "\(title), \(destinationDescription($0))" } ?? title))
+                .accessibilityValue(Text(reason ?? ""))
             }
         }
         .padding(24).frame(width: 540)
@@ -137,6 +145,7 @@ struct NewAgentSheet: View {
             set: { fleet.launches.edit($0, at: target) }), axis: .vertical)
             .id(target).lineLimit(2...4).textFieldStyle(.roundedBorder)
             .focused($taskFocused).onAppear { taskFocused = true }
+            .accessibilityLabel("Initial task (optional), \(destinationDescription(target))")
         let count = fleet.launches.drafts[target]?.utf8.count ?? 0
         Text("\(count) of 8,192 bytes · Drafts stay in memory until you quit.")
             .font(.caption).foregroundStyle(.secondary)
@@ -146,11 +155,15 @@ struct NewAgentSheet: View {
         Menu("Saved drafts (\(fleet.launches.drafts.count))") {
             ForEach(fleet.launches.drafts.keys.sorted { label($0) < label($1) }, id: \.self) { source in
                 Menu(label(source)) {
+                    let problem = fleet.launches.moveProblem(from: source, to: selected)
+                    let details = [selected.map(destinationDescription), problem].compactMap { $0 }
                     Button("Move Draft Here…") {
                         if let selected { transfer = Transfer(source: source, target: selected) }
-                    }.disabled(selected == nil || selected.flatMap { fleet.launches.drafts[$0] } != nil
-                               || selected.flatMap { fleet.launches.active($0.launch) } != nil)
+                    }.disabled(problem != nil)
+                    .accessibilityLabel("Move Draft Here, from \(destinationDescription(source))")
+                    .accessibilityValue(Text(details.joined(separator: ". ")))
                     Button("Discard Draft", role: .destructive) { fleet.launches.edit("", at: source) }
+                        .accessibilityLabel("Discard Draft, \(destinationDescription(source))")
                 }
             }
         }.fixedSize()
@@ -168,6 +181,11 @@ private struct LaunchRecovery: View {
         let mac = fleet.machines[target]
         let problem = fleet.lookupProblem(record)
         let ready = problem == nil
+        let context = record.recoveryDescription(on: fleet.label(target), among: fleet.launches.records)
+        let lookupHint = record.account == nil
+            ? "Earlier launch. Verify this Mac and login before checking."
+            : "Checking only looks for this agent. It never resends a task."
+        let openProblem = problem ?? (fleet.loading.contains(target) ? "Refreshing…" : "")
         GroupBox {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -180,30 +198,38 @@ private struct LaunchRecovery: View {
                 if let problem {
                     Text(problem).font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Text(fleet.launches.feedback[record.id] ?? (record.account == nil
-                         ? "Earlier launch. Verify this Mac and login before checking."
-                         : "Checking only looks for this agent. It never resends a task."))
+                    Text(fleet.launches.feedback[record.id] ?? lookupHint)
                         .font(.callout).foregroundStyle(.secondary)
                     if let draft = fleet.launches.submitted[record.id] {
                         DisclosureGroup("Review first task · delivery unknown") {
                             Text(verbatim: draft).textSelection(.enabled)
                         }
+                        .accessibilityLabel("Review first task, delivery unknown, \(context)")
                     }
                 }
                 HStack {
                     Button("Check Previous Launch") { fleet.checkLaunch(record) }.disabled(!ready)
+                        .accessibilityLabel("Check Previous Launch, \(context)")
+                        .accessibilityValue(Text(problem ?? ""))
+                        .accessibilityHint(Text(lookupHint))
                     if let ref = fleet.launches.checks[record.id], let mac, ref.eligible(in: mac, for: record) != nil {
                         Button("Open Existing Agent") { fleet.checkLaunch(record, opening: ref) }
                             .disabled(!ready || fleet.loading.contains(target))
+                            .accessibilityLabel("Open Existing Agent, \(context)")
+                            .accessibilityValue(Text(openProblem))
                     }
                     if let ref = fleet.launches.inspections[record.id], let mac, ref.blockedItem(in: mac, for: record) != nil {
                         Button("Inspect Blocked Agent") {
                             if fleet.inspectBlocked(record, reference: ref) { close() }
                         }.disabled(!ready || fleet.loading.contains(target))
+                        .accessibilityLabel("Inspect Blocked Agent, \(context)")
+                        .accessibilityValue(Text(openProblem))
                     }
                     Spacer()
                     if !record.setAside {
                         Button("Set Aside…") { confirm = true }.disabled(fleet.acting.contains(target))
+                            .accessibilityLabel("Set Aside, \(context)")
+                            .accessibilityValue(Text(fleet.acting.contains(target) ? "Waiting for Herdr…" : ""))
                             .confirmationDialog("Set aside this launch?", isPresented: $confirm) {
                                 Button("Set Aside") { fleet.launches.setAside(record) }
                             } message: {

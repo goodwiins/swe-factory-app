@@ -17,6 +17,11 @@ struct ModelTests {
                       jobs: [], agents: [], projects: ["demo"], herdrError: nil, recordError: false,
                       checkouts: ["demo": "one"], accountID: account)
         let target = LaunchDestination(mac, project: "demo", runtime: "codex")!
+        var other = mac
+        other.checkouts = ["demo": "12345678-private"]
+        let alternate = LaunchDestination(other, project: "demo", runtime: "claude")!
+        precondition(alternate.accessibilityDescription(on: "Sample Mac") ==
+                     "Sample Mac, demo, Claude Code, checkout 12345678")
         precondition(store.begin(target) == nil)
         var routed = mac
         routed.route = "vpn"
@@ -39,6 +44,21 @@ struct ModelTests {
             precondition(restored.active(launch) == record && restored.submitted.isEmpty)
             precondition(restored.records.count == 2)
         }
+        let current = record.recoveryDescription(on: "Sample Mac", among: store.records)
+        precondition(current.contains("Sample Mac") && current.contains("demo") && current.contains("Codex"))
+        precondition(current.contains(record.id) && current.contains("Unconfirmed launch"))
+        precondition(!current.contains(account) && !current.contains("first task"))
+        let earlier = store.records.first { $0.id == legacy }!
+        let previous = earlier.recoveryDescription(on: "Sample Mac", among: store.records)
+        precondition(previous.contains("Set aside") && previous.contains(legacy) && !previous.contains(record.id))
+        let single = record.recoveryDescription(on: "Sample Mac", among: [record])
+        precondition(!single.contains(record.id))
+        store.edit("private task", at: alternate)
+        precondition(store.moveProblem(from: alternate, to: nil) == "Choose a Factory project.")
+        precondition(store.moveProblem(from: alternate, to: alternate) == "This draft is already here.")
+        precondition(store.moveProblem(from: alternate, to: target) == "Check the previous launch or set it aside.")
+        precondition(!store.move(from: alternate, to: target) && store.drafts[alternate] == "private task")
+        store.edit("", at: alternate)
         store.edit("new draft", at: target)
         store.finish(old)
         precondition(store.active(launch) == record)
@@ -53,9 +73,21 @@ struct ModelTests {
         precondition(!target.matches(mac))
         let changed = LaunchDestination(mac, project: "demo", runtime: "codex")!
         store.edit("other", at: changed)
+        precondition(store.moveProblem(from: target, to: changed) == "This destination already has a draft.")
         precondition(!store.move(from: target, to: changed))
         store.edit("", at: changed)
+        precondition(store.moveProblem(from: target, to: changed) == nil)
         precondition(store.move(from: target, to: changed))
+        // A set-aside launch and its successor can both retain a first task in this process.
+        let retained = store.begin(changed)!
+        store.setAside(retained)
+        store.edit("another task", at: changed)
+        let recent = store.begin(changed)!
+        for attempt in [retained, recent] {
+            let context = attempt.recoveryDescription(on: "Sample Mac", among: store.records)
+            precondition(context.contains(attempt.id) && !context.contains(account))
+            precondition(!context.contains(store.submitted[attempt.id]!))
+        }
         mac.accountID = "different"
         precondition(!record.belongs(to: mac) && !changed.matches(mac))
         store.forget("sample")
