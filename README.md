@@ -144,8 +144,8 @@ on the issue stays part of the discussion.
 You can also run `/swe-factory answers` on the job’s Mac in Claude Desktop’s
 **Code** tab or the interactive Claude Code CLI. Answer the verified question
 in one place. Factory confirms the decision in the thread and clears the label
-after the job moves. A recorded answer leaves **Needs you** while Factory
-processes it. An explicit follow-up can bring it back.
+after the job moves. A captured or recorded answer leaves **Needs you** while
+Factory verifies and processes it. An explicit follow-up can bring it back.
 
 Sensitive or unclassified decisions, extra grants, waivers and an interrupted
 owner resolution require the owner’s terminal on the job’s Mac. The app never

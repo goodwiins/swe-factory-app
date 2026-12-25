@@ -13,6 +13,7 @@ struct Job: Decodable, Identifiable {
     var maxRounds, age, cacheAge, heartbeat, moreChecks: Int?
     var leaseHost, escalation: String?
     var ownerDecision: OwnerDecision?
+    var ownerStatus: String?
     var dependencies: [JobDependency]?
     var checks: [CheckRun]?
     var finished: Bool { ["closed", "merged", "abandoned"].contains(phase) }

@@ -289,6 +289,12 @@ struct MonitoringTests {
         precondition(pending.confirmedDecisions(in: Item.all(recorded), enabled: true).isEmpty && !pending.hasPendingDecisions)
         precondition(JobEvent.changes(from: mini, to: recorded).isEmpty)
         precondition(!Item.all(recorded)[0].attention && Item.all(recorded)[0].reasons == ["Answer recorded"])
+        for (state, label) in [("captured", "Reply captured"), ("checking", "Checking decision")] {
+            let quiet = decisionMac("mini", key: "e", state: state)
+            let row = Item.all(quiet)[0]
+            precondition(!row.attention && row.decision?.isReply == false && row.reasons == [label])
+            precondition(JobEvent.changes(from: mini, to: quiet).isEmpty)
+        }
         let changed = decisionMac("mini", key: "b")
         precondition(JobEvent.changes(from: mini, to: changed).count == 1)
         let pr = decisionMac("mini", key: "d", phase: "pr-open", status: "working")

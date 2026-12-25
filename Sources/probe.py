@@ -281,12 +281,22 @@ def epoch(value):
     return None
 
 
+OWNER_STATUSES = ("decision", "terminal", "captured", "processing", "checking", "held", "dependency")
+
+
+def owner_status(row):
+    """The engine's queue state. Dashboards before 0.2.173 omit the field."""
+    value = row.get("owner_status")
+    return value if value is None or value in OWNER_STATUSES else "checking"
+
+
 def owner_decision(row, cache, linked, expected=None):
     """Project routing metadata only. A receipt is evidence of a posted question, never an answer."""
     job, phase = row["id"], row.get("phase")
     if (phase not in ("escalated", "pr-open") or row.get("live") is not True or not JOB.fullmatch(job)
             or row.get("group") == "live-only" or cache.get("id") != job
-            or row.get("hold") or cache.get("hold")
+            # A live status settles the hold. The cache can keep one that ended.
+            or row.get("hold") or ("owner_status" not in row and cache.get("hold"))
             or any(cache.get(k) != row.get(k) for k in ("phase", "linear", "round", "pr", "kind", "home"))
             or cache.get("home") not in (None, factory_host())
             or any(cache.get(k) is not None and not isinstance(cache[k], dict)
@@ -310,6 +320,15 @@ def owner_decision(row, cache, linked, expected=None):
                  round=cache.get("round"), head=cache.get("pushed_head"))
 
     def result(state, *, deferred_at=None, **more):
+        if "owner_status" in row:
+            # Factory also sees captured choices and newer shared records.
+            # It can quiet a cached question but never supply a missing one.
+            status = owner_status(row)
+            if status in ("captured", "processing", "checking") and state not in ("resolve", "terminal"):
+                state, more = "recorded" if status == "processing" else status, {}
+            elif state not in dict(decision=("reply", "followUp", "dialog"),
+                                   terminal=("resolve", "terminal")).get(status, ()):
+                return None
         stamp = json.dumps([job, scope, state, deferred_at], sort_keys=True).encode()
         return dict(state=state, key=hashlib.sha256(stamp).hexdigest(), kind=kind, **more)
 
@@ -410,17 +429,19 @@ def job_row(row, source, expected=None):
     waits = [dict(job=w["job"], kind=text(w.get("kind"), 64)) for w in objects(row.get("waits_on"))[:100]
              if isinstance(w.get("job"), str) and JOB.fullmatch(w["job"])]
     owner = row.get("lease") if isinstance(row.get("lease"), dict) else {}
+    status = owner_status(row) if source == "live" and row.get("live") is True else None
+    hold = text(row.get("hold"), 320) or ("On hold" if status == "held" else "")
     return dict(id=row["id"], title=text(row.get("title")), phase=text(row.get("phase")) or "unknown",
                 identity=identity, updatedAt=updated, revision=number(cache.get("rev")) if identity else None,
                 escalation=text(kind, 40) if row.get("phase") == "escalated" or routing else "",
-                ownerDecision=routing,
+                ownerDecision=routing, ownerStatus=status,
                 maxRounds=number(row.get("max_rounds")), age=number(row.get("age_s")),
                 cacheAge=number(row.get("cache_age_s")), heartbeat=number(row.get("lease_beat_age_s")),
                 leaseHost=text(owner.get("host")), dependencies=waits,
                 checks=check_rows(checks), moreChecks=number(checks.get("more")),
                 repo=text(row.get("repo")), issue=issue, issueURL=linear_url if linked else None,
                 pr=pr, prURL=url if valid else None, ci=text(ci), round=number(row.get("round")),
-                hold=text(row.get("hold"), 320), home=text(row.get("home")),
+                hold=hold, home=text(row.get("home")),
                 live=source == "live" and row.get("live") is True, lease=text(row.get("lease_state")))
 
 

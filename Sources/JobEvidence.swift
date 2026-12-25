@@ -27,6 +27,13 @@ extension Item {
         guard job.phase == "escalated" || job.ownerDecision != nil else { return nil }
         if offline || !job.live || mac.source != "live" { return "Last known status. Waiting for a live reading." }
         if let decision { return decision.guidance }
+        // Factory can report progress when this Mac has no matching question.
+        switch job.ownerStatus {
+        case "captured": return OwnerDecision(state: "captured", key: "").guidance
+        case "processing": return OwnerDecision(state: "recorded", key: "").guidance
+        case "checking": return OwnerDecision(state: "checking", key: "").guidance
+        default: break
+        }
         if job.phase == "escalated" && !["POLICY", "DEFECT"].contains(job.escalation?.uppercased() ?? "") {
             return "Sensitive or unclassified decisions can only be handled in the owner’s terminal on the job’s Mac."
         }

@@ -125,6 +125,14 @@ struct LaunchWorkflowTests {
             preconditionFailure("Opened a stale question")
         } catch {}
         precondition(count == 2)
+        for (status, text) in [("captured", "verifying"), ("processing", "has your answer"),
+                               ("checking", "is checking"), ("decision", "hasn’t confirmed")] {
+            var pending = job()
+            pending.ownerDecision = nil
+            pending.ownerStatus = status
+            let quiet = Item.all(sample(mac.id, "catalog", jobs: [pending]))[0]
+            precondition(!quiet.attention && quiet.ownerGuidance?.contains(text) == true)
+        }
         row.offline = true
         precondition(row.decision == nil && !row.attention)
         row.leaseReadings = [LeaseReading(mac: "a", state: "remote", owner: "Studio"),

@@ -41,7 +41,10 @@ def check(engine, home):
             f"ESCALATE\nKIND: {kind}\n## For the human\n{question}\n\n## Private\nOther details\n")
 
         def read():
-            rows = live.parse_list({"jobs": [factory.list_row(d, None)]})["rows"]
+            listed = factory.list_row(d, None)
+            if hasattr(factory, "owner_status"):  # engine 0.2.173 and later
+                listed["owner_status"] = factory.owner_status(d)
+            rows = live.parse_list({"jobs": [listed]})["rows"]
             merged = sources.jobs_rows(probe.ROOT, live_rows=rows)
             row = links.add(next(row for row in merged if row["id"] == job))
             return probe.job_row(row, "live")["ownerDecision"]
