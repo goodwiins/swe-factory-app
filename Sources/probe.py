@@ -15,6 +15,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 import unicodedata
 import uuid
 
@@ -27,6 +28,10 @@ TERMINAL = re.compile(r"term_[0-9a-f]{1,48}")
 PROBE_VERSION = 1
 REPO = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 CAP = 2 * 1024 * 1024
+# Job sessions, plus the loops that Factory's watchdog starts and prompts.
+RESERVED = re.compile(r"fjob-.*|factory(?:-[0-9]+)?|merge|review", re.IGNORECASE | re.DOTALL)
+# The longest a job lease can outlive the last write to its record.
+LEASE_MAX = 6 * 3600
 
 
 def read_bytes(*parts, root=None):
@@ -496,6 +501,49 @@ def sessions():
     return records, len(records) != len(jobs)
 
 
+def lease_sessions():
+    """Sessions that hold unfinished jobs here, and the live local ones by runtime.
+
+    A job typed into any session has a lease but no job-sessions record.
+    None means that a recent job record could not be read.
+    """
+    held, live, now, here = set(), set(), time.time(), factory_host()
+    for job in names("jobs"):
+        if not JOB.fullmatch(job):
+            continue
+        doc = read_record("jobs", job, "job.json")
+        if doc is None:
+            try:
+                if now - os.lstat(ROOT / "jobs" / job / "job.json").st_mtime < LEASE_MAX:
+                    return None
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return None
+            continue
+        cache = doc.get("cache")
+        lease = cache.get("lease") if isinstance(cache, dict) else None
+        holder = lease.get("session") if isinstance(lease, dict) else None
+        if (not isinstance(holder, str) or not holder or lease.get("handoff")
+                or cache.get("phase") in ("closed", "merged", "abandoned")):
+            continue
+        held.add(holder.lower())
+        beat, host = lease.get("beat"), lease.get("host")
+        if type(beat) in (int, float) and now - beat < LEASE_MAX and (
+                not isinstance(host, str) or host.lower() == here):
+            live.add(holder.lower())
+    return held, live
+
+
+def session_keys(agent):
+    """How Factory would name this agent's session in a lease."""
+    session = agent.get("agent_session")
+    value = session.get("value") if isinstance(session, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        return set()
+    return {value.strip().lower(), "codex-" + value.strip().lower()}
+
+
 def activity_fields(agent, state):
     # Only the current integration label is for display. Keep free-form terminal
     # titles, historical labels, session references and token maps out of Swift.
@@ -511,7 +559,8 @@ def activity_fields(agent, state):
                 launchPending=agent.get("launch_pending") is True)
 
 
-def inventory(records, *, for_control=False, launch_name=None):
+def inventory(records, *, for_control=False, launch_name=None, fresh=None):
+    """Agents in Herdr. `fresh` is a pane that this call just started, too new to hold a lease."""
     raw = herdr("agent", "list").get("agents")
     spaces = herdr("workspace", "list").get("workspaces")
     if not isinstance(raw, list) or not isinstance(spaces, list):
@@ -524,6 +573,10 @@ def inventory(records, *, for_control=False, launch_name=None):
         return []
     labels = {w["workspace_id"]: w.get("label") for w in spaces
               if isinstance(w, dict) and isinstance(w.get("workspace_id"), str)}
+    leases = lease_sessions()
+    unmatched = set()
+    if leases is not None:
+        unmatched = leases[1].difference(*(session_keys(a) for a in objects(raw)))
     agents = []
     seen = set()
     for a in raw:
@@ -550,12 +603,24 @@ def inventory(records, *, for_control=False, launch_name=None):
         session = a.get("agent_session")
         reference = [session.get(key) for key in ("source", "agent", "kind", "value")] if isinstance(session, dict) else None
         terminal = a.get("terminal_id")
-        managed = (name.casefold().startswith("fjob-") or label.casefold().startswith("fjob-")
+        keys = session_keys(a)
+        if pane == fresh:
+            driving = False
+        elif leases is None:
+            driving = True
+        elif keys:
+            driving = not keys.isdisjoint(leases[0])
+        else:
+            # Without a session reference, any unmatched holder of this runtime could be this agent.
+            driving = any(holder.startswith("anon-") or holder.startswith("codex-") == (kind == "codex")
+                          for holder in unmatched)
+        managed = (RESERVED.fullmatch(name) is not None or RESERVED.fullmatch(label) is not None or driving
                    or any(name == owner or wid == workspace for owner, workspace in records.values()))
         identity = [pane, wid, labels.get(wid), a.get("name"), kind, terminal, reference, job, managed]
         proof = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         agents.append(dict(id=pane, name=name, kind=kind or "Agent", status=state,
                            workspace=label or wid, job=job, proof=proof, focused=a.get("focused") is True,
+                           managed=managed,
                            sessionVerified=(isinstance(session, dict) and isinstance(session.get("value"), str)
                                             and bool(session["value"].strip())),
                            controlReady=(not managed and wid in labels and isinstance(terminal, str)
@@ -564,7 +629,7 @@ def inventory(records, *, for_control=False, launch_name=None):
                                                  for other in raw) == 1),
                            **activity_fields(a, state)))
         if for_control:
-            agents[-1].update(terminal=terminal, identity=agent_identity(a), turn=agent_turn(a))
+            agents[-1].update(terminal=terminal, identity=agent_identity(a), turn=agent_turn(a), leases=leases)
     return agents
 
 
@@ -652,13 +717,13 @@ def focus(host, pane, proof):
     return {"message": "Focused " + pane + " in Herdr."}
 
 
-def selected_agent(host, pane, proof, *, for_focus=False):
+def selected_agent(host, pane, proof, *, for_focus=False, fresh=None):
     if not host or host != hostname():
         raise RuntimeError("The target Mac changed. Refresh before trying again.")
     records, record_error = sessions()
     if record_error:
         raise RuntimeError("Factory ownership could not be checked on this Mac.")
-    matches = [agent for agent in inventory(records, for_control=True)
+    matches = [agent for agent in inventory(records, for_control=True, fresh=fresh)
                if agent["id"] == pane and agent["proof"] == proof]
     if len(matches) != 1:
         raise RuntimeError("Agent changed. Refresh and select it again.")
@@ -675,7 +740,7 @@ def selected_agent(host, pane, proof, *, for_focus=False):
     if (not isinstance(current, dict) or agent_identity(current) != agent["identity"]
             or (not for_focus and agent_turn(current) != agent["turn"])):
         raise RuntimeError("Agent or turn changed during verification. Select it again.")
-    if sessions() != (records, False):
+    if sessions() != (records, False) or (not for_focus and lease_sessions() != agent["leases"]):
         raise RuntimeError("Factory ownership changed. Refresh before trying again.")
     return agent
 
@@ -696,6 +761,10 @@ def prompt_text(value):
     if (not isinstance(value, str) or not value.strip() or len(value.encode("utf-8")) > 8192
             or any(ord(char) < 32 and char not in "\n\t" or ord(char) == 127 for char in value)):
         raise RuntimeError("Enter a task of 1–8192 UTF-8 bytes without terminal control characters.")
+    if re.match(r"\s*owner\s*:", value, re.IGNORECASE):
+        # Factory records this form as the owner's answer to a question.
+        raise RuntimeError("Factory reads a task that starts with “owner:” as your answer. "
+                           "Answer in Linear or your own terminal.")
     return value
 
 
@@ -708,7 +777,7 @@ class RejectedLaunch(RuntimeError):
 
 
 def control(action, host, pane, proof, expected_state, sequence, value, *, launch=None):
-    agent = selected_agent(host, pane, proof)
+    agent = selected_agent(host, pane, proof, fresh=pane if launch is not None else None)
     if launch is not None and (agent["identity"] != agent_identity(launch) or agent["turn"] != agent_turn(launch)):
         raise RuntimeError("Launched agent or turn changed.")
     state = agent["status"]
@@ -721,7 +790,7 @@ def control(action, host, pane, proof, expected_state, sequence, value, *, launc
     elif action == "interrupt" and state == "working" and value == "":
         args, message = ("send-keys", pane, "esc"), "Escape sent. The agent was not stopped."
     elif (action == "rename" and isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", value)
-          and not value.startswith("fjob-")):
+          and not RESERVED.fullmatch(value)):
         args, message = ("rename", pane, value), "Agent renamed in Herdr."
     else:
         raise RuntimeError("Action is unavailable for this agent, or the name is invalid.")
@@ -819,7 +888,7 @@ def start_locked(kind, project, nonce, host, initial, recover, checkout):
     if initial:
         try:
             records, record_error = sessions()
-            matches = [a for a in inventory(records, for_control=True)
+            matches = [a for a in inventory(records, for_control=True, fresh=pane)
                        if a["identity"] == agent_identity(agent) and a["turn"] == agent_turn(agent)
                        and a["workspace"] == name]
             if record_error or len(matches) != 1:

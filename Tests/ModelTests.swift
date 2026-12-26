@@ -106,6 +106,12 @@ struct ModelTests {
         precondition(TaskText.problem(String(repeating: "é", count: 4096)) == nil)
         precondition(TaskText.problem(String(repeating: "é", count: 4096) + "a") != nil)
         precondition(TaskText.problem("\u{1b}") != nil)
+        for value in ["owner: GOO-7 yes", "Owner:GOO-7 yes", " \tOWNER \t: GOO-7\nyes", "\n\nowner: anything"] {
+            precondition(TaskText.problem(value)?.contains("your answer") == true)
+        }
+        for value in ["Find the owner: check the notes", "Ownership: explain it", "Notes\nowner: Sample"] {
+            precondition(TaskText.problem(value) == nil)
+        }
     }
 
     static func reconciliation() {

@@ -224,6 +224,7 @@ struct Inspector: View {
     private func controlReason(_ agent: Agent) -> String? {
         if item.offline { return "Last reading only. Refresh this Mac to reconnect." }
         if agent.job != nil { return "Factory manages this agent. Its job shows any pending decision." }
+        if agent.managed == true { return "Factory manages this agent. It runs a Factory loop or drives a job." }
         if item.mac.recordError || agent.controlReady != true || !item.mac.supports("agentControls") {
             return "Refresh to verify the terminal and Factory ownership before using controls."
         }

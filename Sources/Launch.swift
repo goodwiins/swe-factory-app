@@ -215,6 +215,9 @@ enum TaskText {
         if value.unicodeScalars.contains(where: { $0.value == 127 || ($0.value < 32 && $0.value != 9 && $0.value != 10) }) {
             return "Remove terminal control characters."
         }
+        if value.prefixMatch(of: /\s*owner\s*:/.ignoresCase()) != nil {
+            return "Factory reads a task that starts with “owner:” as your answer. Answer in Linear or your own terminal."
+        }
         return nil
     }
 }

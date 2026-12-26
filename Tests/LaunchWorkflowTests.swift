@@ -49,6 +49,11 @@ struct LaunchWorkflowTests {
         next.agents[0].changeSequence = 2
         fleet.machines[id] = next
         precondition(!fleet.sendOperation(original, value: text))
+        let rename = AgentOperation(target: original.target, kind: .rename)
+        for name in ["factory", "factory-2", "merge", "review", "fjob-sample"] {
+            precondition(rename.problem(name)?.contains("reserves") == true)
+        }
+        precondition(rename.problem("review-notes") == nil && rename.problem("Notes") != nil)
         let current = operation(next)
         precondition(fleet.isCurrent(current) && FollowUpKey(current.target) == key)
         precondition(fleet.followUps.drafts[key] == text && calls == 0)
