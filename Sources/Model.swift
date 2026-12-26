@@ -233,6 +233,12 @@ struct Item: Identifiable {
                 if peer.ownerDecision == nil, let rev = first.revision, let newer = peer.revision, newer > rev {
                     return true
                 }
+                // The home Mac may still show the question after another Mac has read
+                // the answer. "checking" can last on a Mac without the receipt.
+                if peer.ownerDecision == nil, first.ownerDecision?.needsOwner == true,
+                   ["captured", "processing"].contains(peer.ownerStatus ?? "") {
+                    return true
+                }
                 return peer.phase != first.phase || peer.round != first.round || peer.pr != first.pr ||
                     peer.home != first.home || peer.hold != first.hold ||
                     (peer.ownerDecision != nil && peer.ownerDecision != first.ownerDecision)

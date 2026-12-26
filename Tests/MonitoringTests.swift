@@ -148,13 +148,15 @@ struct MonitoringTests {
 
     static func mac(_ name: String, _ status: String = "working", proof: String = "same",
                     ci: String = "pass", error: String? = nil, identity: String? = "copy", phase: String = "pr-open",
-                    source: String = "live", kind: String? = nil, decision: OwnerDecision? = nil, revision: Int? = nil) -> Mac {
+                    source: String = "live", kind: String? = nil, decision: OwnerDecision? = nil, revision: Int? = nil,
+                    ownerStatus: String? = nil) -> Mac {
         let a = Agent(id: "w1:p1", name: "Carter", kind: "Claude", status: status,
                       workspace: "exports", proof: proof, job: "job", focused: false)
         var record = job(ci, identity: identity, phase: phase)
         record.escalation = kind
         record.revision = revision
         record.ownerDecision = decision
+        record.ownerStatus = ownerStatus
         return Mac(id: name, host: name, chip: "", link: "", source: source, ram: 0, free: nil,
                    jobs: [record], agents: error == nil ? [a] : [],
                    projects: [], herdrError: error, recordError: false)
@@ -268,6 +270,13 @@ struct MonitoringTests {
         precondition(!Item.combined([home, newer]).contains(where: \.attention))
         let same = mac("laptop", phase: "escalated", kind: "POLICY", revision: 4)
         precondition(Item.combined([home, same]).filter(\.attention).count == 1)
+        for (status, count) in [("captured", 0), ("processing", 0), ("checking", 1), ("decision", 1)] {
+            let peer = mac("laptop", phase: "escalated", kind: "POLICY", revision: 4, ownerStatus: status)
+            for order in [[home, peer], [peer, home]] {
+                precondition(Item.combined(order).filter(\.attention).count == count, status)
+            }
+            precondition(Item.combined([home, peer], scope: "mini").filter(\.attention).count == count, status)
+        }
         precondition(log.confirmedDecisions(in: conflicts, enabled: true).isEmpty && log.hasPendingDecisions)
         let agreed = Item.combined([mini, laptop])
         precondition(log.confirmedDecisions(in: agreed, enabled: true).count == 1 && !log.hasPendingDecisions)

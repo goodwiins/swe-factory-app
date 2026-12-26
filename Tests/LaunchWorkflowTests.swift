@@ -88,8 +88,9 @@ struct LaunchWorkflowTests {
     }
 
     static func decisionWorkflow() async throws {
-        func job(hold: String = "", url: String = "https://linear.app/demo/issue/DEV-34") -> Job {
-            Job(id: "sample", title: "Review", issue: "DEV-34", repo: "catalog", phase: "escalated",
+        func job(hold: String = "", url: String = "https://linear.app/demo/issue/DEV-34",
+                 phase: String = "escalated") -> Job {
+            Job(id: "sample", title: "Review", issue: "DEV-34", repo: "catalog", phase: phase,
                 hold: hold, home: "Home", lease: "free", ci: "", pr: nil, round: nil,
                 prURL: nil, issueURL: url, record: nil, live: true, drift: nil, identity: nil, updatedAt: nil,
                 escalation: "POLICY", ownerDecision: OwnerDecision(state: "reply", key: account,
@@ -132,6 +133,13 @@ struct LaunchWorkflowTests {
             pending.ownerStatus = status
             let quiet = Item.all(sample(mac.id, "catalog", jobs: [pending]))[0]
             precondition(!quiet.attention && quiet.ownerGuidance?.contains(text) == true)
+            var review = job(phase: "pr-open")
+            review.ownerDecision = nil
+            review.ownerStatus = status
+            let progress = Item.all(sample(mac.id, "catalog", jobs: [review]))[0]
+            precondition(!progress.attention)
+            precondition(status == "decision" ? progress.ownerGuidance == nil
+                         : progress.ownerGuidance?.contains(text) == true)
         }
         row.offline = true
         precondition(row.decision == nil && !row.attention)
