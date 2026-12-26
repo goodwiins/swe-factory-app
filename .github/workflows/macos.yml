@@ -20,8 +20,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # SwiftTerm is pinned and takes most of a clean build. Only PRs restore
+      # it: main compiles everything, so a release never holds cached objects.
+      - name: Name the dependency cache
+        id: deps
+        run: |
+          toolchain=$( (sw_vers; xcodebuild -version; xcrun swift --version) 2>&1 | shasum -a 256 | cut -c1-16)
+          echo "key=swiftpm-$toolchain-${{ hashFiles('Package.swift', 'Package.resolved', 'Tools/compile-app.sh') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore compiled dependencies
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build
+          key: ${{ steps.deps.outputs.key }}
       - name: Test Swift and the Python reader
         run: ./test.sh
+      - name: Save compiled dependencies for PRs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build
+          key: ${{ steps.deps.outputs.key }}
       - name: Build and verify the Apple silicon disk image
         run: |
           test "$(uname -m)" = arm64
