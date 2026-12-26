@@ -1,18 +1,25 @@
-## SWE Factory 0.6.0
+## SWE Factory 0.6.1
 
-### Start and recover agents
+### Answer Factory once
 
-- **New Agent** uses the selected agent’s Mac when you’re viewing all Macs. Each draft stays with the Mac, login, Factory checkout and runtime you chose. Use **Saved drafts → Move Draft Here** to transfer it.
-- If the checkout changes before creation, choose the project again and review the draft. If the connection drops during launch, use **Check Previous Launch**. It looks up the original workspace without creating another agent or resending your task.
-- **Send Task** lets you review an unsent follow-up after reconnecting to the same verified session. If delivery is uncertain, check Herdr before sending again. Draft text stays in memory until you quit. Unconfirmed launch IDs survive a restart.
+- **Needs you** shows only confirmed decisions. For a policy or defect decision, open the exact question in Linear and reply once. Failed checks, holds and blocked agents stay in their own views.
+- The app follows the live status from Factory 0.2.173 or later. After you reply, the job leaves **Needs you** and shows that Factory captured your reply or is processing it. If another Mac has already read your answer, the reply button is withheld.
+- An ended hold no longer hides a question. Questions that are missing or changed no longer offer a reply.
 
-### Work across two Macs
+### Keep Factory’s agents separate
 
-- Before unplugging the cable, open **Macs → SSH connections** and verify a second SSH destination for the same Mac and login. Monitoring can switch connections automatically. Reopen the terminal yourself after a switch.
-- Turn on the bell in **All agents** to get notified when an independent agent finishes or becomes blocked. Opening a notification rechecks the original agent.
-- Inspect a blocked launch without confirming it. Compare lease readings when Macs disagree about a job’s owner. For a hold or escalation, use **Copy Job ID** to continue in the Factory owner session. Approvals stay there.
+- You can’t prompt, interrupt, rename or attach to Factory’s dispatch, merge and review loops, or to a session that is running a job.
+- An agent or workspace of your own named exactly **Factory**, **Merge** or **Review** is locked too. Rename it in Herdr to use the controls again.
+- A task that starts with `owner:` is refused, because Factory reads that form as your answer. Answer in Linear or your own terminal.
+- Finished and blocked alerts cover independent agents only.
 
-See the [screenshot gallery](https://github.com/goodwiins/swe-factory-app/blob/v0.6.0/docs/screenshots/README.md). The embedded terminal remains a preview. Simultaneous viewers, physical network interruptions, sleep, VoiceOver and notification delivery on two Macs still need testing. See the [verification notes](https://github.com/goodwiins/swe-factory-app/blob/v0.6.0/docs/agent-controls-verification.md).
+### Fixes
+
+- **Check Previous Launch** stays pending if a second workspace or agent has the same launch name.
+- Clicking a newer notification is no longer redirected by an older one.
+- VoiceOver names the Mac, project and launch for each recovery action.
+
+See the [screenshot gallery](https://github.com/goodwiins/swe-factory-app/blob/v0.6.1/docs/screenshots/README.md). The embedded terminal remains a preview. Simultaneous viewers, physical network interruptions, sleep, VoiceOver and notification delivery on two Macs still need testing. See the [verification notes](https://github.com/goodwiins/swe-factory-app/blob/v0.6.1/docs/agent-controls-verification.md).
 
 ## Install on an Apple silicon Mac
 
