@@ -24,9 +24,17 @@ extension Item {
         guard let job, !job.finished else { return nil }
         if ownerConflict || decisionConflict { return "The Macs disagree. Decision links are paused until the readings agree." }
         if !job.hold.isEmpty { return "On hold. No reply requested." }
-        guard job.phase == "escalated" || job.ownerDecision != nil else { return nil }
+        let progress = job.phase == "pr-open" && ["captured", "processing", "checking"].contains(job.ownerStatus ?? "")
+        guard job.phase == "escalated" || job.ownerDecision != nil || progress else { return nil }
         if offline || !job.live || mac.source != "live" { return "Last known status. Waiting for a live reading." }
         if let decision { return decision.guidance }
+        // Factory can report progress when this Mac has no matching question.
+        switch job.ownerStatus {
+        case "captured": return OwnerDecision(state: "captured", key: "").guidance
+        case "processing": return OwnerDecision(state: "recorded", key: "").guidance
+        case "checking": return OwnerDecision(state: "checking", key: "").guidance
+        default: break
+        }
         if job.phase == "escalated" && !["POLICY", "DEFECT"].contains(job.escalation?.uppercased() ?? "") {
             return "Sensitive or unclassified decisions can only be handled in the owner’s terminal on the job’s Mac."
         }

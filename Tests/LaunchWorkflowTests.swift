@@ -88,8 +88,9 @@ struct LaunchWorkflowTests {
     }
 
     static func decisionWorkflow() async throws {
-        func job(hold: String = "", url: String = "https://linear.app/demo/issue/DEV-34") -> Job {
-            Job(id: "sample", title: "Review", issue: "DEV-34", repo: "catalog", phase: "escalated",
+        func job(hold: String = "", url: String = "https://linear.app/demo/issue/DEV-34",
+                 phase: String = "escalated") -> Job {
+            Job(id: "sample", title: "Review", issue: "DEV-34", repo: "catalog", phase: phase,
                 hold: hold, home: "Home", lease: "free", ci: "", pr: nil, round: nil,
                 prURL: nil, issueURL: url, record: nil, live: true, drift: nil, identity: nil, updatedAt: nil,
                 escalation: "POLICY", ownerDecision: OwnerDecision(state: "reply", key: account,
@@ -125,6 +126,21 @@ struct LaunchWorkflowTests {
             preconditionFailure("Opened a stale question")
         } catch {}
         precondition(count == 2)
+        for (status, text) in [("captured", "verifying"), ("processing", "has your answer"),
+                               ("checking", "is checking"), ("decision", "hasn’t confirmed")] {
+            var pending = job()
+            pending.ownerDecision = nil
+            pending.ownerStatus = status
+            let quiet = Item.all(sample(mac.id, "catalog", jobs: [pending]))[0]
+            precondition(!quiet.attention && quiet.ownerGuidance?.contains(text) == true)
+            var review = job(phase: "pr-open")
+            review.ownerDecision = nil
+            review.ownerStatus = status
+            let progress = Item.all(sample(mac.id, "catalog", jobs: [review]))[0]
+            precondition(!progress.attention)
+            precondition(status == "decision" ? progress.ownerGuidance == nil
+                         : progress.ownerGuidance?.contains(text) == true)
+        }
         row.offline = true
         precondition(row.decision == nil && !row.attention)
         row.leaseReadings = [LeaseReading(mac: "a", state: "remote", owner: "Studio"),

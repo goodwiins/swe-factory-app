@@ -39,7 +39,8 @@ struct OwnerDecision: Decodable, Equatable {
     var label: String {
         switch state {
         case "recorded": "Answer recorded"
-        case "checking": "Checking answer"
+        case "captured": "Reply captured"
+        case "checking": "Checking decision"
         case "terminal", "resolve": "Owner terminal required"
         case "followUp": "Follow-up decision"
         default: "Decision needed"
@@ -48,7 +49,8 @@ struct OwnerDecision: Decodable, Equatable {
     var guidance: String {
         switch state {
         case "recorded": "Factory has your answer. No further reply is needed while the job updates."
-        case "checking": "Factory is checking the previous reply. You don’t need to repeat it."
+        case "captured": "Factory captured your reply and is verifying it. You don’t need to repeat it."
+        case "checking": "Factory is checking this decision. If you already replied, you don’t need to repeat it."
         case "resolve": "Finish the pending resolution in your own terminal on the job’s Mac."
         case "terminal": "This decision requires your own terminal on the job’s Mac. A chat or Linear reply can’t authorize it."
         case "dialog": "Run /swe-factory answers in Claude Desktop’s Code tab or the interactive Claude Code CLI on the job’s Mac. Extra grants and waivers require your own terminal."
@@ -72,7 +74,7 @@ extension Job {
               let value = ownerDecision, value.key.wholeMatch(of: /[0-9a-f]{64}/) != nil else { return nil }
         switch value.state {
         case "resolve", "terminal": return phase == "escalated" ? value : nil
-        case "recorded", "checking", "dialog", "reply", "followUp":
+        case "recorded", "captured", "checking", "dialog", "reply", "followUp":
             guard ["POLICY", "DEFECT"].contains(escalation?.uppercased() ?? ""),
                   value.state != "dialog" || issue.isEmpty,
                   !value.isReply || questionURL != nil else { return nil }

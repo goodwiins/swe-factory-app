@@ -187,6 +187,54 @@ class DecisionTest(unittest.TestCase):
             data["command"]["running"] = False
             self.assertEqual(probe.snapshot()["jobs"][0]["ownerDecision"]["thread"], POLICY)
 
+    def test_live_owner_status_outranks_the_cached_reply(self):
+        reply = self.read()
+        with patch.dict(self.row, owner_status="decision"):
+            self.assertEqual(self.read(), reply)
+        # The home Mac can hold a captured choice that job.json does not show.
+        for status, state in dict(captured="captured", processing="recorded", checking="checking",
+                                  future="checking").items():
+            with self.subTest(status=status), patch.dict(self.row, owner_status=status):
+                result = self.read()
+                self.assertEqual(result["state"], state)
+                self.assertNotIn("thread", result)
+                self.assertNotEqual(result["key"], reply["key"])
+        for status in (None, "terminal", "held", "dependency"):
+            with self.subTest(status=status), patch.dict(self.row, owner_status=status):
+                self.assertIsNone(self.read())
+        # A cached receipt cannot close a question that Factory still asks.
+        scope = dict(asked=ASKED, phase="escalated", kind="POLICY", pr=42, linear="DEV-34",
+                     round=3, head="a"*40, question="19a1cff1662d")
+        self.cache["answered"] = dict(at="2026-12-16T15:01:00Z", scope=scope)
+        with patch.dict(self.row, owner_status="decision"):
+            self.assertIsNone(self.read())
+        with patch.dict(self.row, owner_status="processing"):
+            self.assertEqual(self.read()["state"], "recorded")
+
+    def test_live_owner_status_keeps_terminal_decisions_in_the_terminal(self):
+        self.cache["kind"] = self.row["kind"] = "SENSITIVE"
+        for status, state in (("terminal", "terminal"), ("decision", None), ("captured", None), (None, None)):
+            with self.subTest(status=status), patch.dict(self.row, owner_status=status):
+                self.assertEqual((self.read() or {}).get("state"), state)
+
+    def test_live_owner_status_settles_a_stale_hold(self):
+        self.cache["hold"] = "policy"
+        self.assertIsNone(self.read())
+        self.row.update(hold=None, owner_status="decision")
+        self.assertEqual(self.read()["thread"], POLICY)
+        self.row["owner_status"] = "held"
+        self.assertIsNone(self.read())
+        self.assertEqual(probe.job_row(self.row, "live")["hold"], "On hold")
+        self.row["hold"] = "Policy review"
+        self.assertEqual(probe.job_row(self.row, "live")["hold"], "Policy review")
+
+    def test_owner_status_is_a_live_closed_value(self):
+        self.assertIsNone(probe.job_row(self.row, "live")["ownerStatus"])
+        for value, shown in (("captured", "captured"), (None, None), ("private text", "checking"), (["bad"], "checking")):
+            with self.subTest(value=value), patch.dict(self.row, owner_status=value):
+                self.assertEqual(probe.job_row(self.row, "live")["ownerStatus"], shown)
+                self.assertIsNone(probe.job_row(self.row, "loading")["ownerStatus"])
+
     def test_malformed_records_do_not_break_other_jobs(self):
         for field in ("kind", "decision", "answered", "resolve", "escalated_at", "pushed_head"):
             with self.subTest(field=field), patch.dict(self.cache, {field: ["bad"]}):
