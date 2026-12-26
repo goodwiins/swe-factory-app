@@ -221,6 +221,24 @@ class ProbeTest(unittest.TestCase):
         path.unlink()
         self.assertTrue(self.notes()["controlReady"])
 
+    def test_unreadable_jobs_folder_locks_agents(self):
+        self.add_independent()
+        self.hold("other")
+        self.assertTrue(self.notes()["controlReady"])
+        jobs = probe.ROOT / "jobs"
+        jobs.chmod(0)
+        try:
+            self.assertIsNone(probe.lease_sessions())
+            self.assertTrue(self.notes()["managed"])
+            self.assertTrue(self.notes(fresh="wA:p1")["controlReady"])
+        finally:
+            jobs.chmod(0o700)
+        self.assertTrue(self.notes()["controlReady"])
+        # Herdr can run without Factory, so a missing folder locks nothing.
+        jobs.rename(probe.ROOT / "moved")
+        self.assertEqual(probe.lease_sessions(), (set(), set()))
+        self.assertTrue(self.notes()["controlReady"])
+
     @patch.object(probe, "hostname", return_value="Sample")
     def test_lease_taken_during_verification_stops_the_action(self, hostname):
         raw = self.add_independent()

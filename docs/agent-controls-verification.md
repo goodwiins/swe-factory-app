@@ -88,8 +88,8 @@ notification delivery and installed upgrades remain unverified.
 Based on app `dfb8b4b`. The reader tests cover each reserved loop name in the
 agent name and the workspace label, a session that holds a job's lease without
 a job-sessions record, handoffs, finished jobs and lapsed leases. They also
-cover an agent without a session reference, a recent unreadable job record, and
-a lease taken between the list and the action. Each managed case locked the
+cover an agent without a session reference, a recent unreadable job record, an
+unreadable jobs folder, and a lease taken between the list and the action. Each managed case locked the
 agent, and no action reached the fake Herdr. The reader and the app both reject
 task text that starts with `owner:` in any case or spacing.
 

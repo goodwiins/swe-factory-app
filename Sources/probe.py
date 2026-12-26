@@ -66,15 +66,22 @@ def read_record(*parts):
         return None
 
 
-def names(folder):
+def listing(folder):
+    """Names in a Factory folder. None means that it exists but cannot be read."""
     try:
         fd = os.open(ROOT / folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             return os.listdir(fd)
         finally:
             os.close(fd)
-    except OSError:
+    except FileNotFoundError:
         return []
+    except OSError:
+        return None
+
+
+def names(folder):
+    return listing(folder) or []
 
 
 def text(value, limit=150):
@@ -505,10 +512,13 @@ def lease_sessions():
     """Sessions that hold unfinished jobs here, and the live local ones by runtime.
 
     A job typed into any session has a lease but no job-sessions record.
-    None means that a recent job record could not be read.
+    None means that the jobs folder or a recent job record could not be read.
     """
+    jobs = listing("jobs")
+    if jobs is None:
+        return None
     held, live, now, here = set(), set(), time.time(), factory_host()
-    for job in names("jobs"):
+    for job in jobs:
         if not JOB.fullmatch(job):
             continue
         doc = read_record("jobs", job, "job.json")
