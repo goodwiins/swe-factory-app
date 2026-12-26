@@ -82,3 +82,22 @@ offline and conflicting readings.
 
 Real travel between connections, simultaneous physical clients, VoiceOver,
 notification delivery and installed upgrades remain unverified.
+
+## Factory-managed agents and owner answers
+
+Based on app `dfb8b4b`. The reader tests cover each reserved loop name in the
+agent name and the workspace label, a session that holds a job's lease without
+a job-sessions record, handoffs, finished jobs and lapsed leases. They also
+cover an agent without a session reference, a recent unreadable job record, an
+unreadable jobs folder, and a lease taken between the list and the action. Each managed case locked the
+agent, and no action reached the fake Herdr. The reader and the app both reject
+task text that starts with `owner:` in any case or spacing.
+
+The lease check reads only the job records on the selected Mac. Herdr still has
+no atomic compare-and-send operation, so a lease taken after the final check is
+not caught.
+The session reference that Herdr reports for a live Codex agent was not observed.
+
+`./test.sh` checks passed with no skips, run separately in parallel. The owner
+then ran `Tests/pty_check.py --swift --ssh` twice. Both runs passed, each with 20
+forced disconnects on a disposable loopback SSH server.

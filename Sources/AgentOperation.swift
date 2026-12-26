@@ -29,8 +29,11 @@ struct AgentOperation: Identifiable {
         case .prompt: return value.isEmpty ? "Enter a task to send." : TaskText.problem(value)
         case .interrupt: return value.isEmpty ? nil : "Only Escape can interrupt a turn."
         case .rename:
-            return value.wholeMatch(of: /[a-z][a-z0-9_-]{0,31}/) != nil && !value.hasPrefix("fjob-")
-                ? nil : "Start with a lowercase letter. Use up to 32 lowercase letters, digits, underscores or hyphens. Factory reserves the fjob- prefix."
+            if value.wholeMatch(of: /fjob-.*|factory(-[0-9]+)?|merge|review/) != nil {
+                return "Factory reserves this name for its own agents. Choose another."
+            }
+            return value.wholeMatch(of: /[a-z][a-z0-9_-]{0,31}/) != nil
+                ? nil : "Start with a lowercase letter. Use up to 32 lowercase letters, digits, underscores or hyphens."
         }
     }
 }

@@ -39,6 +39,7 @@ struct Agent: Decodable, Identifiable {
     let job: String?
     let focused: Bool
     var controlReady: Bool? = nil
+    var managed: Bool? = nil
     var observedSince: Date?
     var activityLabel: String?
     var changeSequence: UInt64?

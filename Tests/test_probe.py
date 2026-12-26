@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -97,8 +98,8 @@ class ProbeTest(unittest.TestCase):
                     agent_session={"value": "original"})
 
     def add_independent(self, state="idle"):
-        self.spaces.append(dict(workspace_id="wA", label="Review"))
-        agent = dict(name="review", workspace_id="wA", pane_id="wA:p1", terminal_id="term_123a",
+        self.spaces.append(dict(workspace_id="wA", label="Notes"))
+        agent = dict(name="notes", workspace_id="wA", pane_id="wA:p1", terminal_id="term_123a",
                      agent_status=state, interactive_ready=True, agent="codex", agent_session={"kind": "codex", "value": "sample"})
         self.agents.append(agent)
         return agent
@@ -115,7 +116,8 @@ class ProbeTest(unittest.TestCase):
             self.assertEqual(self.calls[-1], ("agent", "prompt", agent["id"], text))
             probe.control("rename", *args, "idle", "", "sample-review")
             self.assertEqual(self.calls[-1], ("agent", "rename", agent["id"], "sample-review"))
-            for name in ("Review", "aB", "1review", "_review", "fjob-reserved", "a" * 33):
+            for name in ("Review", "aB", "1review", "_review", "fjob-reserved", "factory", "factory-2",
+                         "merge", "review", "a" * 33):
                 with self.subTest(name=name), self.assertRaises(RuntimeError):
                     probe.control("rename", *args, "idle", "", name)
             self.assertEqual(sum(call[:2] == ("agent", "rename") for call in self.calls), 1)
@@ -143,6 +145,127 @@ class ProbeTest(unittest.TestCase):
             self.assertFalse(managed["controlReady"])
             with self.assertRaisesRegex(RuntimeError, "Only independent"):
                 probe.selected_agent("Sample", managed["id"], managed["proof"])
+
+    def hold(self, session, job="GOO-7", **change):
+        lease = dict(session=session, host="studio", beat=time.time(), expires=time.time() + 7200)
+        lease.update(change.pop("lease", {}))
+        self.put("jobs/" + job + "/job.json", dict(id=job, cache=dict(dict(phase="build", lease=lease), **change)))
+
+    def notes(self, **kwargs):
+        rows = probe.inventory(probe.sessions()[0], **kwargs)
+        return next(row for row in rows if row["id"] == "wA:p1")
+
+    def test_factory_loops_are_managed(self):
+        raw = self.add_independent()
+        self.assertFalse(self.notes()["managed"])
+        for name in ("factory", "factory-2", "factory-4", "merge", "review", "Review", "fjob-x"):
+            for field, target in (("name", raw), ("label", self.spaces[-1])):
+                with self.subTest(name=name, field=field), patch.dict(target, {field: name}):
+                    row = self.notes()
+                    self.assertTrue(row["managed"])
+                    self.assertFalse(row["controlReady"])
+        for name in ("factory-notes", "review-notes", "merged", "refactory"):
+            with self.subTest(name=name), patch.dict(raw, name=name):
+                self.assertTrue(self.notes()["controlReady"])
+
+    @patch.dict(os.environ, FACTORY_HOST="studio")
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_session_driving_a_job_without_a_record_is_managed(self, hostname):
+        raw = self.add_independent("working")
+        before = self.notes()
+        for holder in ("sample", "SAMPLE", "codex-sample"):
+            with self.subTest(holder=holder):
+                self.hold(holder)
+                row = self.notes()
+                self.assertTrue(row["managed"])
+                self.assertNotEqual(row["proof"], before["proof"])
+                for proof in (before["proof"], row["proof"]):
+                    with self.assertRaises(RuntimeError):
+                        probe.control("interrupt", "Sample", raw["pane_id"], proof, "working", "", "")
+        # A lapsed lease still names the session. A finished job or a handoff does not.
+        self.hold("sample", lease=dict(beat=1, expires=2))
+        self.assertTrue(self.notes()["managed"])
+        for change in (dict(phase="merged"), dict(lease=dict(handoff=True)), dict(lease=dict(session="other"))):
+            with self.subTest(change=change):
+                self.hold("sample", **change)
+                self.assertTrue(self.notes()["controlReady"])
+        self.assertFalse(any(call[:2] == ("agent", "send-keys") for call in self.calls))
+
+    @patch.dict(os.environ, FACTORY_HOST="studio")
+    def test_unidentified_agent_waits_for_a_matched_lease(self):
+        raw = self.add_independent()
+        raw["agent_session"] = None
+        self.assertTrue(self.notes()["controlReady"])
+        self.hold("codex-elsewhere")
+        self.assertTrue(self.notes()["managed"])
+        self.assertTrue(self.notes(fresh="wA:p1")["controlReady"])
+        self.hold("anon-studio-123")
+        self.assertTrue(self.notes()["managed"])
+        for change in (dict(session="claude-session"), dict(host="laptop"), dict(beat=1)):
+            with self.subTest(change=change):
+                self.hold("codex-elsewhere", lease=change)
+                self.assertTrue(self.notes()["controlReady"])
+        # Another agent in Herdr accounts for this holder.
+        self.agents[0].update(agent="codex", agent_session={"value": "elsewhere"})
+        self.hold("codex-elsewhere")
+        self.assertTrue(self.notes()["controlReady"])
+
+    def test_recent_unreadable_job_record_locks_agents(self):
+        self.add_independent()
+        path = self.put("jobs/GOO-7/job.json", {})
+        path.write_text("{")
+        self.assertTrue(self.notes()["managed"])
+        self.assertTrue(self.notes(fresh="wA:p1")["controlReady"])
+        os.utime(path, (1, 1))
+        self.assertTrue(self.notes()["controlReady"])
+        path.unlink()
+        self.assertTrue(self.notes()["controlReady"])
+
+    def test_unreadable_jobs_folder_locks_agents(self):
+        self.add_independent()
+        self.hold("other")
+        self.assertTrue(self.notes()["controlReady"])
+        jobs = probe.ROOT / "jobs"
+        jobs.chmod(0)
+        try:
+            self.assertIsNone(probe.lease_sessions())
+            self.assertTrue(self.notes()["managed"])
+            self.assertTrue(self.notes(fresh="wA:p1")["controlReady"])
+        finally:
+            jobs.chmod(0o700)
+        self.assertTrue(self.notes()["controlReady"])
+        # Herdr can run without Factory, so a missing folder locks nothing.
+        jobs.rename(probe.ROOT / "moved")
+        self.assertEqual(probe.lease_sessions(), (set(), set()))
+        self.assertTrue(self.notes()["controlReady"])
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_lease_taken_during_verification_stops_the_action(self, hostname):
+        raw = self.add_independent()
+        selected = self.notes()
+
+        def claim(*args, **kwargs):
+            if args[:2] == ("agent", "get"):
+                self.hold("sample")
+            return self.fake(*args, **kwargs)
+
+        with patch.object(probe, "herdr", claim), self.assertRaisesRegex(RuntimeError, "ownership changed"):
+            probe.control("prompt", "Sample", raw["pane_id"], selected["proof"], "idle", "", "sample")
+        self.assertFalse(any(call[:2] == ("agent", "prompt") for call in self.calls))
+
+    @patch.object(probe, "hostname", return_value="Sample")
+    def test_task_text_cannot_be_an_owner_answer(self, hostname):
+        self.add_independent()
+        selected = self.notes()
+        for value in ("owner: GOO-7 yes", "Owner:GOO-7 yes", " \tOWNER \t: GOO-7\nyes", "\n\nowner: anything"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(RuntimeError, "your answer"):
+                    probe.control("prompt", "Sample", "wA:p1", selected["proof"], "idle", "", value)
+                with self.assertRaisesRegex(RuntimeError, "your answer"):
+                    probe.start("codex", "demo", NONCE, host="Sample", initial=value)
+        self.assertFalse(any(call[:2] in (("agent", "prompt"), ("workspace", "create")) for call in self.calls))
+        for value in ("Find the owner: check the notes", "Ownership: explain it", "Notes\nowner: Sample"):
+            self.assertEqual(probe.prompt_text(value), value)
 
     def test_unreadable_ownership_disables_controls_and_launch(self):
         with patch.object(probe, "read_record", return_value=None), \
